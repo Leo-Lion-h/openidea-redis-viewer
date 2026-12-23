@@ -1,0 +1,31 @@
+id = "hanliqun.redis-viewer"
+name = "Redis Viewer"
+version = "0.1.0"
+description = "在 OpenIDEA 里直接浏览和查询 Redis：多连接管理、键空间浏览与搜索、类型化值查看、TTL 与只读命令台。"
+authors = ["hanliqun"]
+license = "MIT"
+icon = "icon.svg"
+categories = ["tools"]
+engines.openidea = "^1.19"
+wasm = "dist/plugin.wasm"
+activation = ["on-view:redis", "on-command:*"]
+
+[capabilities]
+required = ["storage", "process:redis-cli", "clipboard"]
+
+[capabilities.reasons]
+"storage" = "在本机保存 Redis 连接配置（主机、端口、库和密码）。密码仅保存在本机插件存储目录。"
+"process:redis-cli" = "调用本机 redis-cli 连接 Redis 并执行浏览与只读查询；不访问项目文件。"
+"clipboard" = "复制键名和值到剪贴板。"
+
+[[contributes.views]]
+id = "redis"
+title = "Redis"
+icon = "icons/view.svg"
+location = "right"
+web = "web/index.html"
+
+[[contributes.commands]]
+id = "open"
+title = "Redis Viewer: 打开 Redis 面板"
+category = "Redis Viewer"
