@@ -1,4 +1,5 @@
 /target/
 /dist/
 *.key
+*.oiplugin
 .DS_Store
