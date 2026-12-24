@@ -707,6 +707,19 @@ impl RedisViewer {
         Ok(json!({ "keys": keys, "cursor": next, "done": next == "0", "pattern": pattern }))
     }
 
+    fn exists(&self, req: &Value) -> Result<Value, String> {
+        let conn = self.get_conn(req)?;
+        let db = parse_db_field(req.get("db"), conn.db)?;
+        let key = req
+            .get("key")
+            .and_then(|v| v.as_str())
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| "缺少键名。".to_string())?;
+        let raw = call_json(&conn, db, &["EXISTS", key])?;
+        let exists = raw.as_u64().map(|n| n > 0).or_else(|| raw.as_i64().map(|n| n > 0)).unwrap_or(false);
+        Ok(json!({ "exists": exists, "key": key }))
+    }
+
     fn key(&self, req: &Value) -> Result<Value, String> {
         let conn = self.get_conn(req)?;
         let db = parse_db_field(req.get("db"), conn.db)?;
@@ -736,6 +749,7 @@ impl RedisViewer {
             "connect" => self.connect(req),
             "keyspace" => self.keyspace(req),
             "scan" => self.scan(req),
+            "exists" => self.exists(req),
             "key" => self.key(req),
             "command" => self.command(req),
             _ => Err(format!("未知操作：{op}")),

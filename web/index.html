@@ -210,8 +210,8 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 .krow .kcount { flex: 0 0 auto; font-size: 10.5px; color: var(--fg-muted); background: var(--bg-hover); padding: 0 6px; height: 16px; line-height: 16px; border-radius: 8px; font-variant-numeric: tabular-nums; }
 .krow.leaf.selected { background: var(--bg-sel); }
 .krow.leaf.selected .kname { color: var(--fg-strong); font-weight: 500; }
-.more-wrap { flex: 0 0 auto; padding: 6px 10px 10px; display: flex; }
-.more-wrap .btn { width: 100%; }
+.more-wrap { flex: 0 0 auto; padding: 6px 10px 10px; display: flex; gap: 6px; }
+.more-wrap .btn { flex: 1 1 auto; width: auto; }
 
 /* Detail */
 .detail-head { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 4px; padding: 6px 8px 0; }
@@ -363,7 +363,7 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
       </div>
       <div id="keyList" class="key-list"></div>
       <div id="keysEmpty" class="empty" hidden></div>
-      <div id="moreWrap" class="more-wrap" hidden><button id="btnMoreKeys" class="btn sm" type="button">加载更多</button></div>
+      <div id="moreWrap" class="more-wrap" hidden><button id="btnMoreKeys" class="btn sm" type="button">加载更多</button><button id="btnCancelScan" class="btn sm ghost" type="button" hidden>暂停扫描</button></div>
     </section>
 
     <section id="detailPanel" class="panel" hidden>
@@ -483,7 +483,7 @@ const el = {
   connList: $('connList'),
   dbSelect: $('dbSelect'), patternInput: $('patternInput'), btnClearPattern: $('btnClearPattern'),
   keysMeta: $('keysMeta'), groupToggle: $('groupToggle'), keyList: $('keyList'), keysEmpty: $('keysEmpty'),
-  moreWrap: $('moreWrap'), btnMoreKeys: $('btnMoreKeys'),
+  moreWrap: $('moreWrap'), btnMoreKeys: $('btnMoreKeys'), btnCancelScan: $('btnCancelScan'),
   btnDetailBack: $('btnDetailBack'), detailTitle: $('detailTitle'), btnDetailCopyKey: $('btnDetailCopyKey'),
   btnDetailCopyVal: $('btnDetailCopyVal'), btnDetailRefresh: $('btnDetailRefresh'),
   detailBadges: $('detailBadges'), detailBody: $('detailBody'), detailFooter: $('detailFooter'),
@@ -550,6 +550,9 @@ const state = {
   scanning: false,
   scanError: null,
   scanToken: 0,
+  scanPages: 0,
+  scanCancelled: false,
+  scanExactChecked: false,
   grouped: true,
   collapsed: new Set(),
   detailKey: null,
@@ -898,8 +901,11 @@ function renderBrowse() {
 
   let meta = '';
   if (state.scanError) meta = '扫描出错：' + state.scanError;
-  else if (state.scanning) meta = state.keys.length ? '正在扫描… 已找到 ' + fmtCount(state.keys.length) + ' 个键' : '正在扫描…';
-  else meta = fmtCount(state.keys.length) + ' 个键' + (state.scanDone ? '' : '（未扫描完）');
+  else if (state.scanning) meta = state.keys.length
+    ? '正在扫描… 已扫描 ' + fmtCount(state.scanPages) + ' 页，已找到 ' + fmtCount(state.keys.length) + ' 个键'
+    : '正在扫描… 已扫描 ' + fmtCount(state.scanPages) + ' 页';
+  else if (!state.scanDone) meta = fmtCount(state.keys.length) + ' 个键（已扫描 ' + fmtCount(state.scanPages) + ' 页，未完成）';
+  else meta = fmtCount(state.keys.length) + ' 个键';
   el.keysMeta.textContent = meta;
   el.keysMeta.title = meta;
 
@@ -916,7 +922,22 @@ function renderBrowse() {
     );
   } else if (state.keys.length === 0) {
     if (state.scanning) {
-      el.keyList.appendChild(h('div', { class: 'list-state' }, spinnerEl(14), h('span', { text: '正在扫描键空间…' })));
+      el.keyList.appendChild(h('div', { class: 'list-state' }, spinnerEl(14),
+        h('span', { text: state.scanPages > 0 ? '正在扫描键空间… 已扫描 ' + fmtCount(state.scanPages) + ' 页' : '正在扫描键空间…' })));
+    } else if (!state.scanDone) {
+      const pat = state.lastPattern || state.pattern;
+      el.keysEmpty.hidden = false;
+      el.keysEmpty.replaceChildren(
+        h('div', { class: 'empty-icon' }, icon('search', 26)),
+        h('div', { class: 'empty-title', text: '扫描尚未完成' }),
+        h('div', {
+          class: 'empty-sub',
+          text: '已扫描 ' + fmtCount(state.scanPages) + ' 页'
+            + (pat && pat !== '*' ? '，暂未找到匹配「' + pat + '」的键' : '')
+            + '，仍有键空间未扫描，可以继续扫描。'
+        }),
+        h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm primary', type: 'button', onClick: () => scanMore() }, icon('refresh'), '继续扫描'))
+      );
     } else {
       const pat = state.lastPattern || state.pattern;
       const hasPattern = !!pat && pat !== '*';
@@ -939,13 +960,16 @@ function renderBrowse() {
     el.keyList.appendChild(frag);
   }
 
-  if (!state.scanDone && !state.scanError && state.keys.length > 0) {
+  if (!state.scanDone && !state.scanError) {
     el.moreWrap.hidden = false;
     el.btnMoreKeys.disabled = state.scanning;
     if (state.scanning) el.btnMoreKeys.replaceChildren(spinnerEl(13), '正在扫描…');
-    else el.btnMoreKeys.replaceChildren('加载更多（已加载 ' + fmtCount(state.keys.length) + ' 个键）');
+    else if (state.keys.length > 0) el.btnMoreKeys.replaceChildren('加载更多（已加载 ' + fmtCount(state.keys.length) + ' 个键）');
+    else el.btnMoreKeys.replaceChildren('继续扫描');
+    el.btnCancelScan.hidden = !state.scanning;
   } else {
     el.moreWrap.hidden = true;
+    el.btnCancelScan.hidden = true;
   }
 }
 
@@ -1328,6 +1352,9 @@ async function deleteConnection(c) {
       state.scanDone = true;
       state.scanning = false;
       state.scanError = null;
+      state.scanPages = 0;
+      state.scanCancelled = false;
+      state.scanExactChecked = false;
     }
     if (state.editing && state.editing.id === c.id) {
       state.editing = null;
@@ -1413,6 +1440,9 @@ async function connectTo(connId, dbOverride) {
   state.scanDone = true;
   state.scanning = false;
   state.scanError = null;
+  state.scanPages = 0;
+  state.scanCancelled = false;
+  state.scanExactChecked = false;
   state.lastPattern = '';
   state.dbs = [];
   state.collapsed = new Set();
@@ -1486,16 +1516,24 @@ const SCAN_PAGE_COUNT = 300;
 const SCAN_MAX_PAGES = 8;
 const SCAN_TARGET_KEYS = 1000;
 
-async function scanPages(token) {
+function isWildcardPattern(p) { return /[*?\[\]]/.test(p); }
+function isPlainPattern(p) { return !!p && p !== '*' && !isWildcardPattern(p); }
+function isSearchPattern(p) { return !!p && p !== '*'; }
+
+function scanResultIsCurrent(token, connId, db, pattern) {
+  return state.scanToken === token && state.connectedId === connId && state.db === db && state.pattern === pattern;
+}
+
+async function scanPages(token, auto) {
   const connId = state.connectedId;
   const db = state.db;
   const pattern = state.pattern;
-  if (!connId || state.scanToken !== token) return;
-  try {
+  if (!connId || !scanResultIsCurrent(token, connId, db, pattern)) return;
+  while (scanResultIsCurrent(token, connId, db, pattern) && !state.scanCancelled) {
     let pages = 0;
-    while (state.scanToken === token) {
+    while (scanResultIsCurrent(token, connId, db, pattern) && !state.scanCancelled && pages < SCAN_MAX_PAGES) {
       const res = await rpc('scan', { connId, db, pattern, cursor: state.cursor || '0', count: SCAN_PAGE_COUNT });
-      if (state.scanToken !== token) return;
+      if (!scanResultIsCurrent(token, connId, db, pattern) || state.scanCancelled) return;
       const got = res.keys || [];
       for (const k of got) {
         if (!state.keySet.has(k)) { state.keySet.add(k); state.keys.push(k); }
@@ -1503,20 +1541,54 @@ async function scanPages(token) {
       state.cursor = res.cursor || '0';
       state.scanDone = !!res.done || state.cursor === '0';
       if (res.pattern) state.lastPattern = res.pattern;
+      state.scanPages++;
       pages++;
       if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
-      if (state.scanDone) break;
-      if (pages >= SCAN_MAX_PAGES || state.keys.length >= SCAN_TARGET_KEYS) break;
+      if (state.scanDone) return;
+      if (auto && state.keys.length > 0) return;
+      if (state.keys.length >= SCAN_TARGET_KEYS) return;
     }
+    if (!auto || state.scanDone || state.keys.length > 0 || state.scanCancelled) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+async function runScan(token, auto) {
+  const connId = state.connectedId;
+  const db = state.db;
+  const pattern = state.pattern;
+  if (!connId || !scanResultIsCurrent(token, connId, db, pattern)) return;
+  try {
+    if (!state.scanExactChecked && isPlainPattern(pattern)) {
+      const res = await rpc('exists', { connId, db, key: pattern });
+      if (!scanResultIsCurrent(token, connId, db, pattern) || state.scanCancelled) return;
+      state.scanExactChecked = true;
+      if (res && res.exists) {
+        if (!state.keySet.has(pattern)) { state.keySet.add(pattern); state.keys.push(pattern); }
+        state.lastPattern = pattern;
+        state.cursor = '0';
+        state.scanDone = true;
+        return;
+      }
+    }
+    await scanPages(token, auto);
   } catch (e) {
-    if (state.scanToken !== token) return;
+    if (!scanResultIsCurrent(token, connId, db, pattern)) return;
     state.scanError = e && e.message ? e.message : String(e);
   } finally {
-    if (state.scanToken === token) {
+    if (scanResultIsCurrent(token, connId, db, pattern)) {
       state.scanning = false;
       if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
     }
   }
+}
+
+function cancelScan() {
+  if (!state.scanning) return;
+  state.scanToken++;
+  state.scanning = false;
+  state.scanCancelled = true;
+  if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
 }
 
 async function scanReset(keepDetail) {
@@ -1526,6 +1598,9 @@ async function scanReset(keepDetail) {
   state.cursor = '0';
   state.scanDone = false;
   state.scanError = null;
+  state.scanPages = 0;
+  state.scanCancelled = false;
+  state.scanExactChecked = false;
   state.lastPattern = '';
   if (!keepDetail) {
     state.detailToken++;
@@ -1543,15 +1618,16 @@ async function scanReset(keepDetail) {
   }
   state.scanning = true;
   if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
-  await scanPages(token);
+  await runScan(token, isSearchPattern(state.pattern));
 }
 
 async function scanMore() {
   if (state.scanning || state.scanDone || !state.connectedId) return;
   const token = state.scanToken;
   state.scanning = true;
+  state.scanCancelled = false;
   if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
-  await scanPages(token);
+  await runScan(token, isSearchPattern(state.pattern) && state.keys.length === 0);
 }
 
 async function switchDb(n) {
@@ -1795,6 +1871,7 @@ function bindEvents() {
   });
 
   el.btnMoreKeys.addEventListener('click', () => { scanMore(); });
+  el.btnCancelScan.addEventListener('click', () => { cancelScan(); });
 
   el.dbSelect.addEventListener('change', () => { switchDb(Number(el.dbSelect.value)); });
 
