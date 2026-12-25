@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 
 const CONNECTIONS_KEY: &str = "connections";
 const ACTIVE_KEY: &str = "active";
+const HISTORY_KEY: &str = "query_history";
+const HISTORY_LIMIT: usize = 100;
 const STRING_PREVIEW_LIMIT: u64 = 200_000;
 const PAGE_SIZE: u64 = 200;
 const STREAM_LIMIT: u32 = 50;
@@ -92,6 +94,41 @@ struct Connection {
     db: u32,
     tls: bool,
     password: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum HistoryKind {
+    Filter,
+    Command,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct HistoryEntry {
+    conn_id: String,
+    db: u32,
+    kind: HistoryKind,
+    text: String,
+    full_scan: bool,
+    at: u128,
+}
+
+fn load_history() -> Result<Vec<HistoryEntry>, String> {
+    let raw = host::storage::get(HISTORY_KEY).map_err(host_error)?;
+    match raw {
+        Some(raw) => serde_json::from_str(&raw).map_err(|e| format!("读取查询历史失败：{e}")),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn append_history(entry: HistoryEntry) -> Result<Vec<HistoryEntry>, String> {
+    let mut history = load_history()?;
+    history.insert(0, entry);
+    history.truncate(HISTORY_LIMIT);
+    let raw = serde_json::to_string(&history).map_err(|e| e.to_string())?;
+    host::storage::set(HISTORY_KEY, &raw).map_err(host_error)?;
+    Ok(history)
 }
 
 #[derive(Default)]
@@ -733,16 +770,48 @@ impl RedisViewer {
         key_detail(&conn, db, key, &cursor, offset)
     }
 
+    fn record_filter(&self, req: &Value) -> Result<Value, String> {
+        let conn = self.get_conn(req)?;
+        let db = parse_db_field(req.get("db"), conn.db)?;
+        let text = req.get("text").and_then(Value::as_str).unwrap_or("").trim();
+        if text.is_empty() || text.len() > 16_384 {
+            return Err("筛选条件不能为空且不能超过 16 KB。".into());
+        }
+        let history = append_history(HistoryEntry {
+            conn_id: conn.id,
+            db,
+            kind: HistoryKind::Filter,
+            text: text.to_string(),
+            full_scan: req.get("fullScan").and_then(Value::as_bool).unwrap_or(false),
+            at: now_millis(),
+        })?;
+        Ok(json!({ "history": history }))
+    }
+
     fn command(&self, req: &Value) -> Result<Value, String> {
         let conn = self.get_conn(req)?;
         let db = parse_db_field(req.get("db"), conn.db)?;
-        let input = req.get("input").and_then(|v| v.as_str()).unwrap_or("");
+        let input = req.get("input").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if let Ok(tokens) = split_command(input) {
+            if tokens.first().is_some_and(|verb| READ_COMMANDS.contains(&verb.to_ascii_uppercase().as_str())) {
+                append_history(HistoryEntry {
+                    conn_id: conn.id.clone(),
+                    db,
+                    kind: HistoryKind::Command,
+                    text: input.to_string(),
+                    full_scan: false,
+                    at: now_millis(),
+                })?;
+            }
+        }
         run_console_command(&conn, db, input)
     }
 
     fn handle_op(&mut self, op: &str, req: &Value) -> Result<Value, String> {
         match op {
             "ready" | "connections" => self.state_reply(),
+            "history" => Ok(json!({ "history": load_history()? })),
+            "record_filter" => self.record_filter(req),
             "save_connection" => self.save_connection(req),
             "delete_connection" => self.delete_connection(req),
             "set_active" => self.set_active(req),
@@ -963,6 +1032,60 @@ mod tests {
         let deleted = call(&mut plugin, json!({"op":"delete_connection","reqId":4,"connId":id}));
         assert_eq!(deleted["ok"], true, "{deleted}");
         assert!(deleted["connections"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn history_is_local_shared_bounded_and_restored() {
+        let mock = MockHost::install().with_capabilities(&caps());
+        mock_cli(&mock);
+        let mut plugin = RedisViewer::default();
+        let saved = call(&mut plugin, json!({"op":"save_connection","connection":{"host":"127.0.0.1","port":6399}}));
+        let id = saved["savedId"].as_str().unwrap();
+        for i in 0..110 {
+            let req = if i % 2 == 0 {
+                json!({"op":"record_filter","connId":id,"db":i % 3,"text":format!("demo:{i}*"),"fullScan":true})
+            } else {
+                json!({"op":"command","connId":id,"db":i % 3,"input":"PING"})
+            };
+            let reply = call(&mut plugin, req);
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+        let mut restarted = RedisViewer::default();
+        let reply = call(&mut restarted, json!({"op":"history"}));
+        let history = reply["history"].as_array().unwrap();
+        assert_eq!(history.len(), 100);
+        assert_eq!(history[0]["kind"], "command");
+        assert_eq!(history[1]["text"], "demo:108*");
+        assert_eq!(history[99]["text"], "demo:10*");
+        assert_eq!(history[1]["fullScan"], true);
+        assert_eq!(history[0]["connId"], id);
+        assert_eq!(history[0]["db"], 1);
+        assert!(history[0]["at"].as_u64().unwrap() > 0);
+        assert!(mock.storage().contains_key(HISTORY_KEY));
+    }
+
+    #[test]
+    fn history_keeps_connection_scope_and_excludes_authentication() {
+        let mock = MockHost::install().with_capabilities(&caps());
+        mock_cli(&mock);
+        let mut plugin = RedisViewer::default();
+        for name in ["first", "second"] {
+            let saved = call(&mut plugin, json!({"op":"save_connection","connection":{"name":name,"host":"127.0.0.1","port":6399,"password":"connection-secret"}}));
+            let id = saved["savedId"].as_str().unwrap();
+            let recorded = call(&mut plugin, json!({"op":"record_filter","connId":id,"db":2,"text":"user:*"}));
+            assert_eq!(recorded["ok"], true);
+            let blocked = call(&mut plugin, json!({"op":"command","connId":id,"input":"AUTH private-password"}));
+            assert_eq!(blocked["ok"], false);
+        }
+        let reply = call(&mut plugin, json!({"op":"history"}));
+        let history = reply["history"].as_array().unwrap();
+        assert_eq!(history.len(), 2);
+        assert_ne!(history[0]["connId"], history[1]["connId"]);
+        let raw = mock.storage().get(HISTORY_KEY).unwrap().clone();
+        assert!(!raw.contains("private-password"));
+        assert!(!raw.contains("connection-secret"));
+        let missing = call(&mut plugin, json!({"op":"record_filter","connId":"missing","text":"*"}));
+        assert_eq!(missing["ok"], false);
     }
 
     #[test]

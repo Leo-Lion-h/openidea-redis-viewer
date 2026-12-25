@@ -198,7 +198,7 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 .browse-meta { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 6px; font-size: 11.5px; color: var(--fg-muted); }
 .chk-inline { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; font-size: 11.5px; color: var(--fg-muted); white-space: nowrap; }
 .chk-inline input { accent-color: var(--accent); margin: 0; }
-.key-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 6px 6px; }
+.key-list { flex: 1 1 auto; min-height: 0; overflow: auto; overflow-anchor: none; padding: 0 6px 6px; }
 .krow { display: flex; align-items: center; gap: 5px; min-height: 26px; padding: 1px 6px; border-radius: 6px; cursor: pointer; color: var(--fg); user-select: none; font-size: 12px; }
 .krow:hover { background: var(--bg-hover); }
 .krow .chev { display: inline-flex; color: var(--fg-muted); transition: transform .12s ease; flex: 0 0 auto; }
@@ -274,6 +274,15 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 .console-form input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus); }
 .console-form input::placeholder { color: var(--fg-muted); opacity: .65; }
 
+.browse-toolbar { flex-wrap: wrap; }
+.history-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 10px; }
+.history-item { display: flex; flex-direction: column; gap: 5px; width: 100%; margin-bottom: 6px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); text-align: left; cursor: pointer; }
+.history-item:hover { background: var(--bg-hover); }
+.history-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.history-meta { display: flex; align-items: center; gap: 6px; color: var(--fg-muted); font-size: 11px; flex-wrap: wrap; }
+.history-text { font-family: var(--font-mono); font-size: 12px; color: var(--fg-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
+.history-foot { padding: 8px 12px; border-top: 1px solid var(--border); color: var(--fg-muted); font-size: 11px; line-height: 1.5; }
+
 /* Toast */
 .toast { position: fixed; left: 50%; bottom: 16px; transform: translate(-50%, 8px); background: var(--fg-strong); color: var(--bg-elev); padding: 6px 14px; border-radius: 8px; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 50; max-width: 85%; text-align: center; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); word-break: break-word; }
 .toast.show { opacity: .96; transform: translate(-50%, 0); }
@@ -303,8 +312,9 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 
   <div id="tabsRow" class="tabs-row">
     <div class="segmented" role="tablist">
-      <button id="tabBrowse" class="seg-btn on" type="button"><span class="ic" data-icon="key"></span><span>键浏览</span></button>
-      <button id="tabConsole" class="seg-btn" type="button"><span class="ic" data-icon="terminal"></span><span>命令台</span></button>
+      <button id="tabBrowse" class="seg-btn on" type="button" role="tab" aria-controls="browsePanel" aria-selected="true"><span class="ic" data-icon="key"></span><span>键浏览</span></button>
+      <button id="tabConsole" class="seg-btn" type="button" role="tab" aria-controls="consolePanel" aria-selected="false"><span class="ic" data-icon="terminal"></span><span>命令台</span></button>
+      <button id="tabHistory" class="seg-btn" type="button" role="tab" aria-controls="historyPanel" aria-selected="false"><span class="ic" data-icon="history"></span><span>历史</span></button>
     </div>
     <span id="tabsHint" class="tabs-hint"></span>
   </div>
@@ -356,6 +366,7 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
           <input id="patternInput" type="text" placeholder="搜索键，支持 * ? [ ]" spellcheck="false" autocomplete="off">
           <button id="btnClearPattern" class="search-clear" type="button" title="清空搜索" hidden><span class="ic" data-icon="x"></span></button>
         </div>
+        <button id="btnScanAll" class="btn sm" type="button" title="自动扫描整个数据库，找出全部匹配键">全量筛选</button>
       </div>
       <div class="browse-meta">
         <span id="keysMeta">—</span>
@@ -394,6 +405,19 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
         <button class="btn primary sm" type="submit" id="btnConsoleRun">运行</button>
       </form>
     </section>
+
+    <section id="historyPanel" class="panel" role="tabpanel" aria-labelledby="tabHistory" hidden>
+      <div class="panel-head">
+        <div id="historyScope" class="panel-title">查询历史</div>
+        <select id="historyKind" title="历史类型" aria-label="历史类型">
+          <option value="all">全部</option>
+          <option value="filter">筛选</option>
+          <option value="command">命令台</option>
+        </select>
+      </div>
+      <div id="historyList" class="history-list"></div>
+      <div class="history-foot">仅保存在本机，筛选和命令合计保留最近 100 条。点击筛选可重新查询；点击命令只回填，不自动执行。</div>
+    </section>
   </main>
 </div>
 <div id="toast" class="toast" role="status"></div>
@@ -413,6 +437,7 @@ const ICON_SVG = {
   trash: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.5h10.4M6.2 4.5V3.2h3.6v1.3M4.4 4.5l.6 8.3h6l.6-8.3M6.7 7.1v3.3M9.3 7.1v3.3"/></svg>',
   edit: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 13.2l.7-2.9L10.6 3.2a1.2 1.2 0 0 1 1.7 0l.5.5a1.2 1.2 0 0 1 0 1.7l-7.1 7.1-2.9.7Z"/><path d="m9.6 4.2 2.2 2.2"/></svg>',
   key: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.1" cy="10.9" r="2.6"/><path d="m7.1 8.9 6-6M10.3 5.7l1.8 1.8M12.3 3.7l1.8 1.8"/></svg>',
+  history: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7a6 6 0 1 1 1.5 5M2 3v4h4M8 4.5V8l2.5 1.5"/></svg>',
   terminal: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 5 3 3-3 3M8.2 11.5h4.3"/></svg>',
   folder: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.4 4.2a1 1 0 0 1 1-1h3.1l1.3 1.5h4.8a1 1 0 0 1 1 1v6.1a1 1 0 0 1-1 1h-9.2a1 1 0 0 1-1-1V4.2Z"/></svg>',
   lock: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.4" y="7.1" width="9.2" height="6.1" rx="1.4"/><path d="M5.5 7.1V5.4a2.5 2.5 0 0 1 5 0v1.7"/></svg>',
@@ -472,7 +497,9 @@ const $ = (id) => document.getElementById(id);
 const el = {
   connSelect: $('connSelect'), btnConnect: $('btnConnect'), btnRefresh: $('btnRefresh'), btnSettings: $('btnSettings'),
   statusDot: $('statusDot'), statusText: $('statusText'),
-  tabsRow: $('tabsRow'), tabBrowse: $('tabBrowse'), tabConsole: $('tabConsole'), tabsHint: $('tabsHint'),
+  tabsRow: $('tabsRow'), tabBrowse: $('tabBrowse'), tabConsole: $('tabConsole'), tabHistory: $('tabHistory'), tabsHint: $('tabsHint'),
+  historyPanel: $('historyPanel'), historyScope: $('historyScope'), historyKind: $('historyKind'), historyList: $('historyList'),
+  btnScanAll: $('btnScanAll'),
   welcomePanel: $('welcomePanel'), connPanel: $('connPanel'), browsePanel: $('browsePanel'),
   detailPanel: $('detailPanel'), consolePanel: $('consolePanel'),
   btnNewConn: $('btnNewConn'), btnConnBack: $('btnConnBack'),
@@ -564,6 +591,10 @@ const state = {
   consoleLog: [],
   consoleHistory: [],
   consoleHistIdx: 0,
+  history: [],
+  historyError: null,
+  historyKind: 'all',
+  scanAll: false,
   formOpen: false,
   editing: null
 };
@@ -742,15 +773,18 @@ function renderTopbar() {
 function renderTabs() {
   const manage = state.mode === 'manage';
   el.tabsRow.hidden = manage;
-  el.tabBrowse.classList.toggle('on', state.tab === 'browse');
-  el.tabConsole.classList.toggle('on', state.tab === 'console');
+  for (const [name, button] of [['browse', el.tabBrowse], ['console', el.tabConsole], ['history', el.tabHistory]]) {
+    button.classList.toggle('on', state.tab === name);
+    button.setAttribute('aria-selected', String(state.tab === name));
+  }
   el.tabsHint.textContent = isConnected() ? 'db' + state.db : '';
 }
 
 function renderMain() {
   const connected = isConnected();
   const manage = state.mode === 'manage';
-  const showWelcome = !manage && !connected;
+  const showHistory = !manage && state.tab === 'history';
+  const showWelcome = !manage && !connected && !showHistory;
   const showBrowse = !manage && connected && state.tab === 'browse' && !state.detailKey;
   const showDetail = !manage && connected && state.tab === 'browse' && !!state.detailKey;
   const showConsole = !manage && connected && state.tab === 'console';
@@ -759,6 +793,8 @@ function renderMain() {
   el.browsePanel.hidden = !showBrowse;
   el.detailPanel.hidden = !showDetail;
   el.consolePanel.hidden = !showConsole;
+  el.historyPanel.hidden = !showHistory;
+  if (showHistory) renderHistory();
   if (manage) renderConnections();
   if (showWelcome) renderWelcome();
   if (showBrowse) renderBrowse();
@@ -812,6 +848,81 @@ function renderWelcome() {
   ));
 }
 
+let historyTask = Promise.resolve();
+
+function syncConsoleHistory() {
+  state.consoleHistory = state.history.filter(entry => entry.kind === 'command' && entry.connId === state.activeId && entry.db === state.db).map(entry => entry.text).reverse();
+  state.consoleHistIdx = state.consoleHistory.length;
+}
+
+function updateHistory(op, payload) {
+  historyTask = historyTask.then(async () => {
+    try {
+      const res = await rpc(op, payload);
+      state.history = res.history || [];
+      state.historyError = null;
+      syncConsoleHistory();
+    } catch (e) {
+      state.historyError = e.message;
+      if (op === 'record_filter') toast('历史保存失败：' + e.message);
+    }
+    if (state.mode === 'main' && state.tab === 'history') renderHistory();
+  });
+  return historyTask;
+}
+
+function recordFilterHistory(fullScan) {
+  if (!state.connectedId) return;
+  const text = state.pattern || (fullScan ? '*' : '');
+  if (!text) return;
+  return updateHistory('record_filter', { connId: state.connectedId, db: state.db, text, fullScan });
+}
+
+function renderHistory() {
+  const conn = activeConn();
+  el.historyScope.textContent = (conn ? conn.name + ' · db' + state.db : '查询历史');
+  const entries = state.history.filter(entry => entry.connId === state.activeId && entry.db === state.db && (state.historyKind === 'all' || entry.kind === state.historyKind));
+  el.historyList.replaceChildren();
+  if (state.historyError) {
+    el.historyList.appendChild(h('div', { class: 'form-error', text: state.historyError }));
+    el.historyList.appendChild(h('button', { class: 'btn sm', type: 'button', onClick: () => updateHistory('history') }, '重试'));
+  }
+  if (!entries.length && !state.historyError) {
+    el.historyList.appendChild(h('div', { class: 'empty' }, icon('history', 26),
+      h('div', { class: 'empty-title', text: '暂无查询历史' }),
+      h('div', { class: 'empty-sub', text: '当前连接和数据库的筛选条件、只读命令会显示在这里。' })));
+  }
+  for (const entry of entries) {
+    const filter = entry.kind === 'filter';
+    el.historyList.appendChild(h('button', { class: 'history-item', type: 'button', title: filter ? '复用筛选条件' : '回填命令，不自动执行', onClick: () => reuseHistory(entry) },
+      h('span', { class: 'history-meta' }, icon(filter ? 'search' : 'terminal', 13),
+        h('span', { class: 'mini-badge', text: filter ? (entry.fullScan ? '全量筛选' : '筛选') : '命令台' }),
+        h('span', { text: 'db' + entry.db }),
+        h('time', { text: new Date(Number(entry.at)).toLocaleString('zh-CN', { hour12: false }) })),
+      h('span', { class: 'history-text', text: entry.text })));
+  }
+}
+
+async function reuseHistory(entry) {
+  if (!isConnected()) { toast('请先连接 Redis'); return; }
+  if (entry.kind === 'command') {
+    setTab('console');
+    el.consoleInput.value = entry.text;
+    el.consoleInput.focus();
+    return;
+  }
+  clearTimeout(patternTimer);
+  state.tab = 'browse';
+  state.pattern = entry.text === '*' ? '' : entry.text;
+  el.patternInput.value = state.pattern;
+  state.collapsed = new Set();
+  recordFilterHistory(entry.fullScan);
+  const scanning = scanReset(false, entry.fullScan);
+  render();
+  await scanning;
+  el.patternInput.focus();
+}
+
 const MAX_GROUP_DEPTH = 8;
 
 function buildTree(keys) {
@@ -860,12 +971,34 @@ function leafRow(key, label, depth) {
   }, h('span', { class: 'kico' }, icon('key', 14)), h('span', { class: 'kname', text }));
 }
 
-function appendTreeNodes(root, depth, frag) {
+let browseRows = [];
+const KEY_ROW_HEIGHT = 26;
+
+function appendTreeNodes(root, depth, rows) {
   for (const child of root.children.values()) {
+    rows.push({ group: child, depth });
+    if (!state.collapsed.has(child.path)) appendTreeNodes(child, depth + 1, rows);
+  }
+  for (const leaf of root.leaves) rows.push({ key: leaf.key, label: leaf.leaf, depth });
+}
+
+function renderKeyRows() {
+  const virtual = browseRows.length > 1000;
+  const start = virtual ? Math.min(Math.max(0, browseRows.length - Math.ceil(el.keyList.clientHeight / KEY_ROW_HEIGHT)), Math.max(0, Math.floor(el.keyList.scrollTop / KEY_ROW_HEIGHT) - 10)) : 0;
+  const end = virtual ? Math.min(browseRows.length, start + Math.ceil(el.keyList.clientHeight / KEY_ROW_HEIGHT) + 30) : browseRows.length;
+  const frag = document.createDocumentFragment();
+  if (start) frag.appendChild(h('div', { style: { height: start * KEY_ROW_HEIGHT + 'px' }, 'aria-hidden': 'true' }));
+  for (let i = start; i < end; i++) {
+    const item = browseRows[i];
+    if (!item.group) {
+      frag.appendChild(leafRow(item.key, item.label, item.depth));
+      continue;
+    }
+    const child = item.group;
     const collapsed = state.collapsed.has(child.path);
-    const row = h('div', {
+    frag.appendChild(h('div', {
       class: 'krow group-row' + (collapsed ? ' collapsed' : ''),
-      style: { paddingLeft: (8 + depth * 14) + 'px' },
+      style: { paddingLeft: (8 + item.depth * 14) + 'px' },
       title: child.path,
       onClick: () => toggleGroup(child.path)
     },
@@ -873,11 +1006,10 @@ function appendTreeNodes(root, depth, frag) {
       h('span', { class: 'kico' }, icon('folder', 14)),
       h('span', { class: 'kname', text: child.name === '' ? '(空)' : child.name }),
       h('span', { class: 'kcount', text: String(child.count) })
-    );
-    frag.appendChild(row);
-    if (!collapsed) appendTreeNodes(child, depth + 1, frag);
+    ));
   }
-  for (const leaf of root.leaves) frag.appendChild(leafRow(leaf.key, leaf.leaf, depth));
+  if (end < browseRows.length) frag.appendChild(h('div', { style: { height: (browseRows.length - end) * KEY_ROW_HEIGHT + 'px' }, 'aria-hidden': 'true' }));
+  el.keyList.replaceChildren(frag);
 }
 
 function toggleGroup(path) {
@@ -898,18 +1030,21 @@ function renderBrowse() {
   }));
   el.dbSelect.value = String(state.db);
   el.btnClearPattern.hidden = !el.patternInput.value;
+  el.btnScanAll.disabled = state.scanning && state.scanAll;
+  el.btnScanAll.textContent = state.scanning && state.scanAll ? '全量扫描中…' : (state.scanAll && state.scanCancelled && !state.scanDone ? '继续全量筛选' : '全量筛选');
 
   let meta = '';
   if (state.scanError) meta = '扫描出错：' + state.scanError;
   else if (state.scanning) meta = state.keys.length
     ? '正在扫描… 已扫描 ' + fmtCount(state.scanPages) + ' 页，已找到 ' + fmtCount(state.keys.length) + ' 个键'
     : '正在扫描… 已扫描 ' + fmtCount(state.scanPages) + ' 页';
-  else if (!state.scanDone) meta = fmtCount(state.keys.length) + ' 个键（已扫描 ' + fmtCount(state.scanPages) + ' 页，未完成）';
-  else meta = fmtCount(state.keys.length) + ' 个键';
+  else if (!state.scanDone) meta = fmtCount(state.keys.length) + ' 个键（已扫描 ' + fmtCount(state.scanPages) + ' 页，' + (state.scanCancelled ? '已暂停' : '未完成') + '）';
+  else meta = fmtCount(state.keys.length) + ' 个键' + (state.scanAll ? '（全量扫描完成）' : '');
   el.keysMeta.textContent = meta;
   el.keysMeta.title = meta;
 
-  el.keyList.replaceChildren();
+  browseRows = [];
+  if (state.keys.length === 0) el.keyList.replaceChildren();
   el.keysEmpty.hidden = true;
 
   if (state.scanError && state.keys.length === 0) {
@@ -949,21 +1084,17 @@ function renderBrowse() {
         hasPattern ? h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', type: 'button', onClick: clearPattern }, '清空搜索')) : null
       );
     }
-  } else if (state.grouped) {
-    const tree = buildTree(state.keys);
-    const frag = document.createDocumentFragment();
-    appendTreeNodes(tree, 0, frag);
-    el.keyList.appendChild(frag);
   } else {
-    const frag = document.createDocumentFragment();
-    for (const key of state.keys.slice().sort((a, b) => a.localeCompare(b))) frag.appendChild(leafRow(key, key, 0));
-    el.keyList.appendChild(frag);
+    if (state.grouped) appendTreeNodes(buildTree(state.keys), 0, browseRows);
+    else browseRows = state.keys.slice().sort((a, b) => a.localeCompare(b)).map(key => ({ key, label: key, depth: 0 }));
+    renderKeyRows();
   }
 
   if (!state.scanDone && !state.scanError) {
     el.moreWrap.hidden = false;
     el.btnMoreKeys.disabled = state.scanning;
     if (state.scanning) el.btnMoreKeys.replaceChildren(spinnerEl(13), '正在扫描…');
+    else if (state.scanAll) el.btnMoreKeys.replaceChildren('继续全量筛选');
     else if (state.keys.length > 0) el.btnMoreKeys.replaceChildren('加载更多（已加载 ' + fmtCount(state.keys.length) + ' 个键）');
     else el.btnMoreKeys.replaceChildren('继续扫描');
     el.btnCancelScan.hidden = !state.scanning;
@@ -1452,6 +1583,7 @@ async function connectTo(connId, dbOverride) {
   el.btnClearPattern.hidden = true;
   const db = Number.isInteger(dbOverride) ? dbOverride : (Number.isInteger(conn.db) ? conn.db : 0);
   state.db = db;
+  syncConsoleHistory();
   render();
   try {
     const res = await rpc('connect', { connId, db });
@@ -1482,6 +1614,7 @@ async function bootstrap() {
     const res = await rpc('ready', {});
     state.connections = res.connections || [];
     state.activeId = res.active || (state.connections[0] ? state.connections[0].id : null);
+    await updateHistory('history');
     if (state.connections.length === 0) {
       state.mode = 'manage';
       state.formOpen = true;
@@ -1524,7 +1657,7 @@ function scanResultIsCurrent(token, connId, db, pattern) {
   return state.scanToken === token && state.connectedId === connId && state.db === db && state.pattern === pattern;
 }
 
-async function scanPages(token, auto) {
+async function scanPages(token, auto, all) {
   const connId = state.connectedId;
   const db = state.db;
   const pattern = state.pattern;
@@ -1543,23 +1676,26 @@ async function scanPages(token, auto) {
       if (res.pattern) state.lastPattern = res.pattern;
       state.scanPages++;
       pages++;
-      if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
+      if (state.mode === 'main' && state.tab === 'browse' && (state.scanDone || performance.now() - scanRenderAt > 250)) {
+        scanRenderAt = performance.now();
+        renderBrowse();
+      }
       if (state.scanDone) return;
-      if (auto && state.keys.length > 0) return;
-      if (state.keys.length >= SCAN_TARGET_KEYS) return;
+      if (!all && auto && state.keys.length > 0) return;
+      if (!all && state.keys.length >= SCAN_TARGET_KEYS) return;
     }
-    if (!auto || state.scanDone || state.keys.length > 0 || state.scanCancelled) return;
+    if (!all && (!auto || state.scanDone || state.keys.length > 0 || state.scanCancelled)) return;
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 }
 
-async function runScan(token, auto) {
+async function runScan(token, auto, all) {
   const connId = state.connectedId;
   const db = state.db;
   const pattern = state.pattern;
   if (!connId || !scanResultIsCurrent(token, connId, db, pattern)) return;
   try {
-    if (!state.scanExactChecked && isPlainPattern(pattern)) {
+    if (!all && !state.scanExactChecked && isPlainPattern(pattern)) {
       const res = await rpc('exists', { connId, db, key: pattern });
       if (!scanResultIsCurrent(token, connId, db, pattern) || state.scanCancelled) return;
       state.scanExactChecked = true;
@@ -1571,7 +1707,7 @@ async function runScan(token, auto) {
         return;
       }
     }
-    await scanPages(token, auto);
+    await scanPages(token, auto, all);
   } catch (e) {
     if (!scanResultIsCurrent(token, connId, db, pattern)) return;
     state.scanError = e && e.message ? e.message : String(e);
@@ -1591,8 +1727,13 @@ function cancelScan() {
   if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
 }
 
-async function scanReset(keepDetail) {
+let scanRenderAt = 0;
+
+async function scanReset(keepDetail, all = false) {
   const token = ++state.scanToken;
+  state.scanAll = all;
+  scanRenderAt = 0;
+  el.keyList.scrollTop = 0;
   state.keys = [];
   state.keySet = new Set();
   state.cursor = '0';
@@ -1618,7 +1759,7 @@ async function scanReset(keepDetail) {
   }
   state.scanning = true;
   if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
-  await runScan(token, isSearchPattern(state.pattern));
+  await runScan(token, isSearchPattern(state.pattern), all);
 }
 
 async function scanMore() {
@@ -1627,13 +1768,28 @@ async function scanMore() {
   state.scanning = true;
   state.scanCancelled = false;
   if (state.mode === 'main' && state.tab === 'browse') renderBrowse();
-  await runScan(token, isSearchPattern(state.pattern) && state.keys.length === 0);
+  await runScan(token, isSearchPattern(state.pattern) && state.keys.length === 0, state.scanAll);
+}
+
+async function scanAll() {
+  if (!state.connectedId || (state.scanning && state.scanAll)) return;
+  clearTimeout(patternTimer);
+  const next = el.patternInput.value.trim();
+  if (next === state.pattern && state.scanAll && state.scanCancelled && !state.scanDone) {
+    await scanMore();
+    return;
+  }
+  state.pattern = next;
+  state.collapsed = new Set();
+  recordFilterHistory(true);
+  await scanReset(false, true);
 }
 
 async function switchDb(n) {
   if (n === state.db || !state.connectedId) return;
   state.db = n;
   state.collapsed = new Set();
+  syncConsoleHistory();
   renderTabs();
   loadKeyspace();
   await scanReset();
@@ -1777,21 +1933,22 @@ async function consoleSubmit() {
   if (!state.connectedId) { toast('请先连接 Redis'); return; }
   if (consoleBusy) { toast('上一条命令还在执行，请稍候'); return; }
   consoleBusy = true;
-  state.consoleHistory.push(input);
-  if (state.consoleHistory.length > 100) state.consoleHistory.shift();
-  state.consoleHistIdx = state.consoleHistory.length;
+  const connId = state.connectedId;
+  const db = state.db;
+  const log = state.consoleLog;
   state.consoleLog.push({ kind: 'cmd', db: state.db, text: input });
   el.consoleInput.value = '';
   trimConsoleLog();
   if (state.mode === 'main' && state.tab === 'console') renderConsole();
   const started = performance.now();
   try {
-    const res = await rpc('command', { connId: state.connectedId, db: state.db, input });
-    state.consoleLog.push({ kind: 'ok', command: res.command, data: res.data, ms: Math.round(performance.now() - started) });
+    const res = await rpc('command', { connId, db, input });
+    log.push({ kind: 'ok', command: res.command, data: res.data, ms: Math.round(performance.now() - started) });
   } catch (e) {
     const verb = input.split(/\s+/)[0].toUpperCase();
-    state.consoleLog.push({ kind: 'err', command: verb, text: e && e.message ? e.message : String(e), ms: Math.round(performance.now() - started) });
+    log.push({ kind: 'err', command: verb, text: e && e.message ? e.message : String(e), ms: Math.round(performance.now() - started) });
   }
+  await updateHistory('history');
   consoleBusy = false;
   trimConsoleLog();
   if (state.mode === 'main' && state.tab === 'console') renderConsole();
@@ -1836,6 +1993,9 @@ function bindEvents() {
 
   el.tabBrowse.addEventListener('click', () => setTab('browse'));
   el.tabConsole.addEventListener('click', () => setTab('console'));
+  el.tabHistory.addEventListener('click', () => { setTab('history'); updateHistory('history'); });
+  el.historyKind.addEventListener('change', () => { state.historyKind = el.historyKind.value; renderHistory(); });
+  el.btnScanAll.addEventListener('click', () => { scanAll(); });
 
   el.patternInput.addEventListener('input', () => {
     el.btnClearPattern.hidden = !el.patternInput.value;
@@ -1846,6 +2006,7 @@ function bindEvents() {
       if (next === state.pattern) return;
       state.pattern = next;
       state.collapsed = new Set();
+      recordFilterHistory(false);
       scanReset();
     }, 280);
   });
@@ -1859,11 +2020,15 @@ function bindEvents() {
       if (next === state.pattern) return;
       state.pattern = next;
       state.collapsed = new Set();
+      recordFilterHistory(false);
       scanReset();
     }
   });
 
   el.btnClearPattern.addEventListener('click', clearPattern);
+
+  el.keyList.addEventListener('scroll', () => { if (browseRows.length > 1000) renderKeyRows(); });
+  new ResizeObserver(() => { if (browseRows.length > 1000 && !el.browsePanel.hidden) renderKeyRows(); }).observe(el.keyList);
 
   el.groupToggle.addEventListener('change', () => {
     state.grouped = el.groupToggle.checked;
