@@ -1,0 +1,31 @@
+name: Release v0.1.2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-0.1.2.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.1.2 >/dev/null 2>&1; then
+            echo "release v0.1.2 already exists"
+            exit 0
+          fi
+          curl -fsSL -o hanliqun.redis-viewer-0.1.2.oiplugin \
+            "https://raw.githubusercontent.com/${GH_REPO}/release-asset-0.1.2/hanliqun.redis-viewer-0.1.2.oiplugin"
+          echo "e5714fe496a4c97981238b0124f5197f0d63a004379db63ca069936866278f09  hanliqun.redis-viewer-0.1.2.oiplugin" | sha256sum -c -
+          gh release create v0.1.2 hanliqun.redis-viewer-0.1.2.oiplugin \
+            --title "v0.1.2" \
+            --notes "Redis Viewer 0.1.2：新增一键全量筛选和本机持久化查询历史（最近 100 条），包含 0.1.1 的精确查找与可续传 SCAN 修复。"
