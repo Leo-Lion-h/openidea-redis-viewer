@@ -1,7 +1,7 @@
 id = "hanliqun.redis-viewer"
 name = "Redis Viewer"
-version = "0.1.1"
-description = "在 OpenIDEA 里直接浏览和查询 Redis：多连接管理、键空间浏览与搜索、类型化值查看、TTL 与只读命令台。"
+version = "0.1.2"
+description = "在 OpenIDEA 里直接浏览和查询 Redis：多连接管理、键空间浏览与搜索、类型化值查看、TTL、只读命令台与查询历史。"
 authors = ["hanliqun"]
 license = "MIT"
 icon = "icon.svg"
