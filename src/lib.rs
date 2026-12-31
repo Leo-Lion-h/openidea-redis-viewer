@@ -4,6 +4,25 @@ use openidea_plugin::{Error, Invocation, LogLevel, Plugin, ProcessOutput, regist
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+
+thread_local! {
+    static ENGLISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn localized(zh: &'static str, en: &'static str) -> &'static str {
+    if ENGLISH.with(|flag| flag.get()) { en } else { zh }
+}
+
+macro_rules! localized_format {
+    ($zh:literal, $en:literal $(, $arg:expr)* $(,)?) => {
+        if ENGLISH.with(|flag| flag.get()) {
+            format!($en $(, $arg)*)
+        } else {
+            format!($zh $(, $arg)*)
+        }
+    };
+}
+
 const CONNECTIONS_KEY: &str = "connections";
 const ACTIVE_KEY: &str = "active";
 const HISTORY_KEY: &str = "query_history";
@@ -117,7 +136,7 @@ struct HistoryEntry {
 fn load_history() -> Result<Vec<HistoryEntry>, String> {
     let raw = host::storage::get(HISTORY_KEY).map_err(host_error)?;
     match raw {
-        Some(raw) => serde_json::from_str(&raw).map_err(|e| format!("读取查询历史失败：{e}")),
+        Some(raw) => serde_json::from_str(&raw).map_err(|e| localized_format!("读取查询历史失败：{e}", "Cannot read history: {e}")),
         None => Ok(Vec::new()),
     }
 }
@@ -144,22 +163,22 @@ fn now_millis() -> u128 {
 }
 
 fn redis_cli_guidance() -> String {
-    "无法运行 redis-cli：请在 设置 › 插件 › Redis Viewer 中允许「process:redis-cli」权限；如果 IDE 找不到 redis-cli，请在权限里为它选择本机可执行文件（例如 /opt/homebrew/bin/redis-cli）。".into()
+    localized("无法运行 redis-cli：请在 设置 › 插件 › Redis Viewer 中允许「process:redis-cli」权限；如果 IDE 找不到 redis-cli，请在权限里为它选择本机可执行文件（例如 /opt/homebrew/bin/redis-cli）。", "Allow process:redis-cli under Settings › Plugins › Redis Viewer and select the local redis-cli executable.").into()
 }
 
 fn host_error(e: Error) -> String {
     let raw = e.to_string();
     match &e {
         Error::Denied(s) if s.contains("not trusted") => {
-            "当前项目未受信任，IDE 不允许运行 redis-cli。请先信任当前项目，或关闭未受信任的项目。".into()
+            localized("当前项目未受信任，IDE 不允许运行 redis-cli。请先信任当前项目，或关闭未受信任的项目。", "OpenIDEA cannot run redis-cli in an untrusted project.").into()
         }
         Error::Denied(s) if s.contains("redis-cli") => redis_cli_guidance(),
         Error::Failed(s) if s.contains("redis-cli") || s.contains("was not found on PATH") => redis_cli_guidance(),
         Error::Denied(s) if s == "storage" => {
-            "无法读写插件存储：请在 设置 › 插件 › Redis Viewer 中允许「storage」权限。".into()
+            localized("无法读写插件存储：请在 设置 › 插件 › Redis Viewer 中允许「storage」权限。", "Allow storage under Settings › Plugins › Redis Viewer.").into()
         }
         Error::Denied(s) if s.contains("clipboard") => {
-            "剪贴板权限被拒绝：请在 设置 › 插件 › Redis Viewer 中允许「clipboard」权限。".into()
+            localized("剪贴板权限被拒绝：请在 设置 › 插件 › Redis Viewer 中允许「clipboard」权限。", "Allow clipboard access under Settings › Plugins › Redis Viewer.").into()
         }
         _ => raw,
     }
@@ -203,18 +222,18 @@ fn next_conn_id(list: &[Connection]) -> String {
 fn parse_u16_field(v: Option<&Value>, default: u16) -> Result<u16, String> {
     match v {
         None | Some(Value::Null) => Ok(default),
-        Some(Value::Number(n)) => n.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n >= 1).ok_or_else(|| "端口需为 1–65535 的数字。".into()),
-        Some(Value::String(s)) => s.trim().parse::<u16>().ok().filter(|n| *n >= 1).ok_or_else(|| "端口需为 1–65535 的数字。".into()),
-        _ => Err("端口需为 1–65535 的数字。".into()),
+        Some(Value::Number(n)) => n.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n >= 1).ok_or_else(|| localized("端口需为 1–65535 的数字。", "Enter a port from 1 to 65535.").into()),
+        Some(Value::String(s)) => s.trim().parse::<u16>().ok().filter(|n| *n >= 1).ok_or_else(|| localized("端口需为 1–65535 的数字。", "Enter a port from 1 to 65535.").into()),
+        _ => Err(localized("端口需为 1–65535 的数字。", "Enter a port from 1 to 65535.").into()),
     }
 }
 
 fn parse_db_field(v: Option<&Value>, default: u32) -> Result<u32, String> {
     match v {
         None | Some(Value::Null) => Ok(default),
-        Some(Value::Number(n)) => n.as_u64().filter(|n| *n <= 4095).map(|n| n as u32).ok_or_else(|| "DB 序号需在 0–4095 之间。".into()),
-        Some(Value::String(s)) => s.trim().parse::<u32>().ok().filter(|n| *n <= 4095).ok_or_else(|| "DB 序号需在 0–4095 之间。".into()),
-        _ => Err("DB 序号需在 0–4095 之间。".into()),
+        Some(Value::Number(n)) => n.as_u64().filter(|n| *n <= 4095).map(|n| n as u32).ok_or_else(|| localized("DB 序号需在 0–4095 之间。", "Enter a database number from 0 to 4095.").into()),
+        Some(Value::String(s)) => s.trim().parse::<u32>().ok().filter(|n| *n <= 4095).ok_or_else(|| localized("DB 序号需在 0–4095 之间。", "Enter a database number from 0 to 4095.").into()),
+        _ => Err(localized("DB 序号需在 0–4095 之间。", "Enter a database number from 0 to 4095.").into()),
     }
 }
 
@@ -247,17 +266,17 @@ fn parse_error_value(rest: &str) -> String {
 fn server_error_message(conn: &Connection, msg: &str) -> String {
     let _ = conn;
     if msg.contains("NOAUTH") || msg.contains("WRONGPASS") || msg.contains("invalid password") {
-        format!("认证失败：Redis 需要密码或密码不正确（{msg}）。请检查连接配置中的密码。")
+        localized_format!("认证失败：Redis 需要密码或密码不正确（{msg}）。请检查连接配置中的密码。", "Redis authentication failed ({msg}). Check the password.")
     } else if msg.contains("WRONGTYPE") {
-        format!("类型不匹配：{msg}")
+        localized_format!("类型不匹配：{msg}", "Wrong type: {msg}")
     } else if msg.contains("NOPERM") || msg.contains("no permissions") {
-        format!("当前 Redis 用户没有权限执行该操作：{msg}")
+        localized_format!("当前 Redis 用户没有权限执行该操作：{msg}", "Permission denied: {msg}")
     } else if msg.contains("LOADING") {
-        "Redis 正在加载数据集，请稍后再试。".into()
+        localized("Redis 正在加载数据集，请稍后再试。", "Redis is loading its dataset. Try again later.").into()
     } else if msg.contains("READONLY") {
-        format!("当前连接的是只读副本：{msg}")
+        localized_format!("当前连接的是只读副本：{msg}", "Read-only replica: {msg}")
     } else {
-        format!("Redis 返回错误：{msg}")
+        localized_format!("Redis 返回错误：{msg}", "Redis error: {msg}")
     }
 }
 
@@ -273,22 +292,22 @@ fn friendly_transport_error(conn: &Connection, stderr: &str, stdout: &str) -> St
     let hostport = format!("{}:{}", conn.host, conn.port);
     if detail.contains("Could not connect to Redis") || detail.contains("Connection refused") || detail.contains("Failed to connect") {
         let hint = if conn.tls {
-            "当前启用了 TLS，请确认服务端支持 TLS，或关闭连接配置里的 TLS 选项"
+            localized("当前启用了 TLS，请确认服务端支持 TLS，或关闭连接配置里的 TLS 选项", "verify that the server supports TLS")
         } else {
-            "请确认 Redis 已启动、地址和端口正确、网络可达"
+            localized("请确认 Redis 已启动、地址和端口正确、网络可达", "check the host, port, network and server status")
         };
-        return format!("无法连接 Redis（{hostport}）：{hint}。");
+        return localized_format!("无法连接 Redis（{hostport}）：{hint}。", "Cannot connect to Redis ({hostport}): {hint}.");
     }
     if detail.contains("timed out") || detail.contains("Timeout") || detail.contains("timeout") {
-        return format!("连接 Redis（{hostport}）超时，请检查地址、端口或网络。");
+        return localized_format!("连接 Redis（{hostport}）超时，请检查地址、端口或网络。", "Connection to {hostport} timed out. Check host, port and network.");
     }
     if detail.contains("WRONGPASS") || detail.contains("AUTH failed") || detail.contains("invalid password") {
-        return "认证失败：密码错误，或 Redis 需要密码。请检查连接配置中的密码。".into();
+        return localized("认证失败：密码错误，或 Redis 需要密码。请检查连接配置中的密码。", "Authentication failed. Check the Redis password.").into();
     }
     if detail.contains("SSL") || detail.contains("TLS") || detail.contains("handshake") {
-        return format!("TLS 连接失败（{hostport}）：{first}。请确认服务端启用了 TLS 且端口正确。");
+        return localized_format!("TLS 连接失败（{hostport}）：{first}。请确认服务端启用了 TLS 且端口正确。", "TLS failed ({hostport}): {first}. Check server TLS support and port.");
     }
-    format!("redis-cli 执行失败（{hostport}）：{}", if first.is_empty() { "未知错误" } else { first })
+    localized_format!("redis-cli 执行失败（{hostport}）：{}", "redis-cli failed ({hostport}): {}", if first.is_empty() { localized("未知错误", "Unknown error") } else { first })
 }
 
 fn interpret_output(conn: &Connection, out: ProcessOutput) -> Result<String, String> {
@@ -298,8 +317,7 @@ fn interpret_output(conn: &Connection, out: ProcessOutput) -> Result<String, Str
         return Err(friendly_transport_error(conn, stderr, stdout));
     }
     if stderr.contains("WRONGPASS") || stderr.contains("AUTH failed") || stderr.contains("invalid password") {
-        return Err(format!(
-            "认证失败：{}。请检查连接配置中的密码。",
+        return Err(localized_format!("认证失败：{}。请检查连接配置中的密码。", "Authentication failed: {}. Check the password.",
             stderr.lines().next().unwrap_or(stderr).trim()
         ));
     }
@@ -442,7 +460,7 @@ fn normalize_zset(v: &Value) -> Vec<Value> {
 fn key_detail(conn: &Connection, db: u32, key: &str, cursor: &str, offset: u64) -> Result<Value, String> {
     let kind = value_to_string(&call_json(conn, db, &["TYPE", key])?);
     if kind == "none" {
-        return Err(format!("键「{key}」不存在（可能已过期或被删除）。"));
+        return Err(localized_format!("键「{key}」不存在（可能已过期或被删除）。", "Key “{key}” is missing or expired."));
     }
     let ttl = call_json(conn, db, &["TTL", key]).ok().and_then(|v| v.as_i64()).unwrap_or(-1);
     let encoding = call_json(conn, db, &["OBJECT", "ENCODING", key])
@@ -502,7 +520,7 @@ fn key_detail(conn: &Connection, db: u32, key: &str, cursor: &str, offset: u64) 
             let items = items.as_array().cloned().unwrap_or_default();
             json!({ "kind": "stream", "total": total, "items": items, "offset": 0, "limited": total > STREAM_LIMIT as u64 })
         }
-        other => json!({ "kind": "other", "note": format!("暂不支持查看 {other} 类型的值") }),
+        other => json!({ "kind": "other", "note": localized_format!("暂不支持查看 {other} 类型的值", "Unsupported type: {other}") }),
     };
 
     Ok(json!({
@@ -567,14 +585,14 @@ fn split_command(input: &str) -> Result<Vec<String>, String> {
             }
         }
         if tokens.len() > 64 {
-            return Err("命令参数过多（最多 64 个）。".into());
+            return Err(localized("命令参数过多（最多 64 个）。", "Too many arguments (maximum 64).").into());
         }
     }
     if escaped {
-        return Err("命令末尾有多余的反斜杠。".into());
+        return Err(localized("命令末尾有多余的反斜杠。", "Unexpected trailing backslash.").into());
     }
     if quote.is_some() {
-        return Err("命令中有未闭合的引号。".into());
+        return Err(localized("命令中有未闭合的引号。", "Unclosed quote.").into());
     }
     if has_token {
         tokens.push(cur);
@@ -585,17 +603,17 @@ fn split_command(input: &str) -> Result<Vec<String>, String> {
 fn run_console_command(conn: &Connection, db: u32, input: &str) -> Result<Value, String> {
     let tokens = split_command(input)?;
     let Some(first) = tokens.first() else {
-        return Err("请输入要执行的命令。".into());
+        return Err(localized("请输入要执行的命令。", "Enter a command.").into());
     };
     let upper = first.to_ascii_uppercase();
     if upper == "SELECT" {
-        return Err("命令台为只读模式：切换数据库请在顶部选择 DB，不接受 SELECT。".into());
+        return Err(localized("命令台为只读模式：切换数据库请在顶部选择 DB，不接受 SELECT。", "SELECT is blocked. Switch databases in Keys.").into());
     }
     if matches!(upper.as_str(), "AUTH" | "HELLO" | "QUIT" | "RESET") {
-        return Err(format!("命令台为只读模式：连接认证由连接配置管理，不接受 {upper}。"));
+        return Err(localized_format!("命令台为只读模式：连接认证由连接配置管理，不接受 {upper}。", "Use connection settings for authentication. {upper} is blocked."));
     }
     if !READ_COMMANDS.iter().any(|c| *c == upper) {
-        return Err(format!("命令台为只读模式，{upper} 不是允许的只读查询命令。"));
+        return Err(localized_format!("命令台为只读模式，{upper} 不是允许的只读查询命令。", "{upper} is unavailable in the read-only console."));
     }
     let args: Vec<&str> = tokens.iter().map(String::as_str).collect();
     let raw = run_cli(conn, db, &args)?;
@@ -618,20 +636,20 @@ impl RedisViewer {
     fn get_conn(&self, req: &Value) -> Result<Connection, String> {
         let id = req.get("connId").and_then(|v| v.as_str()).unwrap_or("");
         let list = load_connections().map_err(host_error)?;
-        list.into_iter().find(|c| c.id == id).ok_or_else(|| "连接不存在，请重新选择或新建连接。".to_string())
+        list.into_iter().find(|c| c.id == id).ok_or_else(|| localized("连接不存在，请重新选择或新建连接。", "Select or add a connection.").to_string())
     }
 
     fn save_connection(&mut self, req: &Value) -> Result<Value, String> {
         let src = req.get("connection").unwrap_or(req);
         let host = src.get("host").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         if host.is_empty() {
-            return Err("请填写主机地址。".into());
+            return Err(localized("请填写主机地址。", "Enter a host.").into());
         }
         if host.contains("://") {
-            return Err("主机地址只填 host（例如 127.0.0.1），不要带 redis:// 前缀。".into());
+            return Err(localized("主机地址只填 host（例如 127.0.0.1），不要带 redis:// 前缀。", "Enter only the host without redis://.").into());
         }
         if host.chars().any(|c| c.is_whitespace() || c == '/' || c == '?' || c == '#' || c == '@') {
-            return Err("主机地址不能包含空白、斜杠或 @。".into());
+            return Err(localized("主机地址不能包含空白、斜杠或 @。", "Host cannot contain whitespace, slashes or @.").into());
         }
         let port = parse_u16_field(src.get("port"), 6379)?;
         let db = parse_db_field(src.get("db"), 0)?;
@@ -647,7 +665,7 @@ impl RedisViewer {
         if let Some(existing) = id.and_then(|id| list.iter_mut().find(|c| c.id == id)) {
             let endpoint_changed = existing.host != host || existing.port != port || existing.tls != tls;
             if endpoint_changed && !existing.password.is_empty() && password.is_empty() && !clear_password {
-                return Err("主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。".into());
+                return Err(localized("主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。", "Host, port or TLS changed. Re-enter the password or clear the saved password.").into());
             }
             saved_id = existing.id.clone();
             existing.name = name;
@@ -683,7 +701,7 @@ impl RedisViewer {
     }
 
     fn delete_connection(&mut self, req: &Value) -> Result<Value, String> {
-        let id = req.get("connId").and_then(|v| v.as_str()).ok_or_else(|| "缺少连接 id。".to_string())?;
+        let id = req.get("connId").and_then(|v| v.as_str()).ok_or_else(|| localized("缺少连接 id。", "Missing connection ID.").to_string())?;
         let mut list = load_connections().map_err(host_error)?;
         list.retain(|c| c.id != id);
         persist_connections(&list).map_err(host_error)?;
@@ -696,10 +714,10 @@ impl RedisViewer {
     }
 
     fn set_active(&mut self, req: &Value) -> Result<Value, String> {
-        let id = req.get("connId").and_then(|v| v.as_str()).ok_or_else(|| "缺少连接 id。".to_string())?;
+        let id = req.get("connId").and_then(|v| v.as_str()).ok_or_else(|| localized("缺少连接 id。", "Missing connection ID.").to_string())?;
         let list = load_connections().map_err(host_error)?;
         if !list.iter().any(|c| c.id == id) {
-            return Err("连接不存在。".into());
+            return Err(localized("连接不存在。", "Connection not found.").into());
         }
         self.active = Some(id.to_string());
         host::storage::set(ACTIVE_KEY, id).map_err(host_error)?;
@@ -711,7 +729,7 @@ impl RedisViewer {
         let db = parse_db_field(req.get("db"), conn.db)?;
         let pong = parse_cli_json(&run_cli(&conn, db, &["PING"])?);
         if pong.as_str() != Some("PONG") {
-            return Err(format!("PING 返回了意外结果：{}", value_to_string(&pong)));
+            return Err(localized_format!("PING 返回了意外结果：{}", "Unexpected PING response: {}", value_to_string(&pong)));
         }
         let info = run_cli(&conn, db, &["INFO", "server"]).unwrap_or_default();
         self.active = Some(conn.id.clone());
@@ -755,7 +773,7 @@ impl RedisViewer {
             .get("key")
             .and_then(|v| v.as_str())
             .filter(|k| !k.is_empty())
-            .ok_or_else(|| "缺少键名。".to_string())?;
+            .ok_or_else(|| localized("缺少键名。", "Missing key.").to_string())?;
         let raw = call_json(&conn, db, &["EXISTS", key])?;
         let exists = raw.as_u64().map(|n| n > 0).or_else(|| raw.as_i64().map(|n| n > 0)).unwrap_or(false);
         Ok(json!({ "exists": exists, "key": key }))
@@ -768,7 +786,7 @@ impl RedisViewer {
             .get("key")
             .and_then(|v| v.as_str())
             .filter(|k| !k.is_empty())
-            .ok_or_else(|| "缺少键名。".to_string())?;
+            .ok_or_else(|| localized("缺少键名。", "Missing key.").to_string())?;
         let cursor = sanitize_cursor(req.get("cursor").and_then(|v| v.as_str()).unwrap_or("0"));
         let offset = req.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
         key_detail(&conn, db, key, &cursor, offset)
@@ -779,7 +797,7 @@ impl RedisViewer {
         let db = parse_db_field(req.get("db"), conn.db)?;
         let text = req.get("text").and_then(Value::as_str).unwrap_or("").trim();
         if text.is_empty() || text.len() > 16_384 {
-            return Err("筛选条件不能为空且不能超过 16 KB。".into());
+            return Err(localized("筛选条件不能为空且不能超过 16 KB。", "Enter a filter up to 16 KB.").into());
         }
         let history = append_history(HistoryEntry {
             conn_id: conn.id,
@@ -814,6 +832,15 @@ impl RedisViewer {
     fn handle_op(&mut self, op: &str, req: &Value) -> Result<Value, String> {
         match op {
             "ready" | "connections" => self.state_reply(),
+            "open_repository" | "open_feedback" => {
+                let url = if op == "open_repository" {
+                    "https://github.com/Leo-Lion-h/openidea-redis-viewer"
+                } else {
+                    "https://github.com/Leo-Lion-h/openidea-redis-viewer/issues/new"
+                };
+                host::open_url(url).map_err(host_error)?;
+                Ok(json!({}))
+            }
             "history" => Ok(json!({ "history": load_history()? })),
             "record_filter" => self.record_filter(req),
             "save_connection" => self.save_connection(req),
@@ -825,18 +852,22 @@ impl RedisViewer {
             "exists" => self.exists(req),
             "key" => self.key(req),
             "command" => self.command(req),
-            _ => Err(format!("未知操作：{op}")),
+            _ => Err(localized_format!("未知操作：{op}", "Unknown operation: {op}")),
         }
     }
 
     fn dispatch(&mut self, text: &str) -> Value {
         let req: Value = match serde_json::from_str(text) {
             Ok(v @ Value::Object(_)) => v,
-            _ => return json!({ "ok": false, "error": "无法解析请求。" }),
+            _ => return json!({ "ok": false, "error": localized("无法解析请求。", "Invalid request.") }),
         };
         let req_id = req.get("reqId").cloned().unwrap_or(Value::Null);
         let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
-        let data = match self.handle_op(op, &req) {
+        // Each panel supplies its own locale. Restore the previous value before returning.
+        let previous = ENGLISH.with(|flag| flag.replace(req["locale"] == "en"));
+        let result = self.handle_op(op, &req);
+        ENGLISH.with(|flag| flag.set(previous));
+        let data = match result {
             Ok(data) => data,
             Err(error) => return json!({ "ok": false, "reqId": req_id, "error": error }),
         };

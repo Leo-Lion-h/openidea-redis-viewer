@@ -76,6 +76,9 @@ select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus); 
 select:disabled { opacity: .55; cursor: default; }
 .conn-select { flex: 1 1 auto; min-width: 0; max-width: 100%; text-overflow: ellipsis; font-weight: 500; }
 .status-row { display: flex; align-items: center; gap: 6px; padding: 0 2px 0 3px; min-width: 0; font-size: 11.5px; color: var(--fg-muted); }
+.github-actions { display: flex; flex: none; margin-left: auto; gap: 2px; }
+.github-actions button { background: transparent; color: inherit; font: inherit; border: 0; padding: 2px 5px; border-radius: 4px; white-space: nowrap; cursor: pointer; }
+.github-actions button:hover, .github-actions button:focus-visible { background: var(--bg-hover); color: var(--fg); }
 #statusText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-muted); opacity: .5; flex: 0 0 auto; }
 .dot.ok { background: var(--success); opacity: 1; box-shadow: 0 0 0 3px rgba(92, 122, 46, 0.16); }
@@ -307,6 +310,10 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
     <div class="status-row">
       <span id="statusDot" class="dot"></span>
       <span id="statusText">未连接</span>
+      <div class="github-actions">
+        <button id="btnStar" type="button" title="在 GitHub 打开项目主页，喜欢的话可以点 Star">☆ Star</button>
+        <button id="btnFeedback" type="button" title="在 GitHub 新建 Issue，请勿填写密码或业务数据">反馈 ↗</button>
+      </div>
     </div>
   </header>
 
@@ -519,20 +526,91 @@ const el = {
   toast: $('toast')
 };
 
+
+// Translate the static template before rendering any user or Redis data.
+const locale = /^zh(?:[-_]|$)/i.test(navigator.language || 'en') ? 'zh-CN' : 'en';
+document.documentElement.lang = locale;
+const tr = (zh, en) => locale === 'zh-CN' ? zh : en;
+function localizeTemplate() {
+  if (locale === 'zh-CN') return;
+  const labels = {
+    "切换连接": "Switch connection",
+    "连接": "Connect",
+    "刷新": "Refresh",
+    "连接管理": "Manage connections",
+    "在 GitHub 打开项目主页，喜欢的话可以点 Star": "Open the project on GitHub to give it a star",
+    "在 GitHub 新建 Issue，请勿填写密码或业务数据": "Open a GitHub issue. Omit passwords and private data.",
+    "例如：本地开发": "Local development",
+    "无密码可留空": "Optional",
+    "选择数据库": "Select database",
+    "搜索键，支持 * ? [ ]": "Find keys with * ? [ ]",
+    "清空搜索": "Clear search",
+    "自动扫描整个数据库，找出全部匹配键": "Scan the entire database for matches",
+    "按 : 前缀分组显示": "Group by colon-separated prefix",
+    "返回键列表": "Back to keys",
+    "复制键名": "Copy key",
+    "复制值": "Copy value",
+    "刷新此键": "Refresh key",
+    "输入只读命令，回车执行；↑↓ 翻历史": "Read-only command · Enter to run · ↑↓ history",
+    "历史类型": "History type",
+    "未连接": "Disconnected",
+    "反馈 ↗": "Feedback ↗",
+    "键浏览": "Keys",
+    "命令台": "Console",
+    "历史": "History",
+    "新建连接": "New connection",
+    "返回": "Back",
+    "名称": "Name",
+    "主机": "Host",
+    "端口": "Port",
+    "密码": "Password",
+    "启用 TLS": "Use TLS",
+    "清除已保存的密码": "Clear saved password",
+    "保存并连接": "Save & connect",
+    "仅保存": "Save",
+    "取消": "Cancel",
+    "配置（含密码）保存在本机 OpenIDEA 插件存储目录中，仅当前插件可读；连接时通过环境变量传给 redis-cli，不出现在命令行参数里。": "Settings and passwords are stored locally. Redis Viewer passes passwords to redis-cli through an environment variable, outside the command line.",
+    "全量筛选": "Full scan",
+    "分组": "Group",
+    "加载更多": "Load more",
+    "暂停扫描": "Pause",
+    "只读命令台：写命令与 SELECT / AUTH 已在插件侧拦截，切换数据库请用键浏览顶部的 DB 选择。": "Read-only console. Writes, SELECT and AUTH are blocked. Change databases in Keys.",
+    "清空": "Clear",
+    "运行": "Run",
+    "查询历史": "Query history",
+    "全部": "All",
+    "筛选": "Filters",
+    "仅保存在本机，筛选和命令合计保留最近 100 条。点击筛选可重新查询；点击命令只回填，不自动执行。": "The last 100 filters and commands are stored locally. Click a filter to rerun it or a command to edit it before running."
+  };
+  const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (nodes.nextNode()) {
+    const node = nodes.currentNode;
+    if (node.parentElement.tagName === 'SCRIPT') continue;
+    const key = node.data.trim();
+    if (Object.hasOwn(labels, key)) node.data = node.data.replace(key, labels[key]);
+  }
+  for (const el of document.querySelectorAll('[title],[placeholder],[aria-label]')) {
+    for (const attr of ['title', 'placeholder', 'aria-label']) {
+      const key = el.getAttribute(attr);
+      if (Object.hasOwn(labels, key)) el.setAttribute(attr, labels[key]);
+    }
+  }
+}
+
 const hasHost = !!(window.openidea && typeof window.openidea.postMessage === 'function' && typeof window.openidea.onMessage === 'function');
 let seq = 0;
 const pending = new Map();
 
 function rpc(op, payload) {
   return new Promise((resolve, reject) => {
-    if (!hasHost) { reject(new Error('当前页面没有 OpenIDEA 的页面桥接（window.openidea），无法调用 redis-cli。请在 OpenIDEA 的 Redis 视图中打开本面板。')); return; }
+    if (!hasHost) { reject(new Error(tr('当前页面没有 OpenIDEA 的页面桥接（window.openidea），无法调用 redis-cli。请在 OpenIDEA 的 Redis 视图中打开本面板。', "Open the Redis panel inside OpenIDEA to use redis-cli."))); return; }
     const reqId = 'r' + (++seq);
     const timer = setTimeout(() => {
-      if (pending.delete(reqId)) reject(new Error('请求超时（30 秒），请确认 redis-cli 可用后重试。'));
+      if (pending.delete(reqId)) reject(new Error(tr('请求超时（30 秒），请确认 redis-cli 可用后重试。', "Request timed out after 30 seconds. Check redis-cli and retry.")));
     }, 30000);
     pending.set(reqId, { resolve, reject, timer });
     try {
-      window.openidea.postMessage(JSON.stringify(Object.assign({ op, reqId }, payload || {})));
+      window.openidea.postMessage(JSON.stringify(Object.assign({ op, reqId, locale }, payload || {})));
     } catch (e) {
       clearTimeout(timer);
       pending.delete(reqId);
@@ -552,7 +630,7 @@ if (hasHost) {
       pending.delete(msg.reqId);
       clearTimeout(p.timer);
       if (msg.ok) p.resolve(msg);
-      else p.reject(new Error(msg.error || '未知错误'));
+      else p.reject(new Error(msg.error || tr('未知错误', "Unknown error")));
     });
   } catch (e) { /* bridge unavailable */ }
 }
@@ -625,20 +703,20 @@ function fmtBytes(n) {
 }
 
 function fmtTtlRemaining(s) {
-  if (s < 0) return '永久';
-  if (s === 0) return '即将过期';
+  if (s < 0) return tr('永久', "Persistent");
+  if (s === 0) return tr('即将过期', "Expiring");
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  if (d > 0) return d + '天' + h + '小时';
-  if (h > 0) return h + '小时' + m + '分';
-  if (m > 0) return m + '分' + sec + '秒';
-  return sec + '秒';
+  if (d > 0) return d + tr('天', "d ") + h + tr('小时', "h ");
+  if (h > 0) return h + tr('小时', "h ") + m + tr('分', "m ");
+  if (m > 0) return m + tr('分', "m ") + sec + tr('秒', "s");
+  return sec + tr('秒', "s");
 }
 
 function ttlText(ttl, at) {
-  if (ttl === -1) return 'TTL · 永久';
-  if (ttl === -2 || ttl < -1) return 'TTL · 已过期';
+  if (ttl === -1) return tr('TTL · 永久', "TTL · Persistent");
+  if (ttl === -2 || ttl < -1) return tr('TTL · 已过期', "TTL · Expired");
   const remain = Math.max(0, ttl - Math.floor((Date.now() - at) / 1000));
-  if (remain <= 0) return 'TTL · 已过期';
+  if (remain <= 0) return tr('TTL · 已过期', "TTL · Expired");
   return 'TTL · ' + fmtTtlRemaining(remain);
 }
 
@@ -687,12 +765,12 @@ async function copyText(text, label) {
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       await navigator.clipboard.writeText(value);
-      toast(label + '已复制');
+      toast(label + tr('已复制', " copied"));
       return;
     }
   } catch (e) { /* fall back */ }
-  if (legacyCopy(value)) { toast(label + '已复制'); return; }
-  toast('复制' + label + '失败：请检查剪贴板权限');
+  if (legacyCopy(value)) { toast(label + tr('已复制', " copied")); return; }
+  toast(tr('复制', "Copying ") + label + tr('失败：请检查剪贴板权限', " failed. Check clipboard access."));
 }
 
 function detailValueText(d) {
@@ -729,9 +807,9 @@ function render() {
 function renderTopbar() {
   const connected = isConnected();
   const opts = [];
-  if (state.connections.length === 0) opts.push(h('option', { value: '' }, '未保存连接'));
+  if (state.connections.length === 0) opts.push(h('option', { value: '' }, tr('未保存连接', "No saved connections")));
   for (const c of state.connections) opts.push(h('option', { value: c.id }, `${c.name} · ${c.host}:${c.port}`));
-  opts.push(h('option', { value: '__manage__' }, '管理连接…'));
+  opts.push(h('option', { value: '__manage__' }, tr('管理连接…', "Manage connections…")));
   el.connSelect.replaceChildren(...opts);
   el.connSelect.value = state.mode === 'manage' ? '__manage__' : (state.activeId || '');
   el.connSelect.disabled = state.connecting;
@@ -740,34 +818,34 @@ function renderTopbar() {
   const conn = activeConn();
   if (state.connecting) {
     el.statusDot.classList.add('busy');
-    el.statusText.textContent = '正在连接 ' + (conn ? conn.name : 'Redis') + '…';
+    el.statusText.textContent = tr('正在连接 ', "Connecting to ") + (conn ? conn.name : 'Redis') + '…';
   } else if (connected) {
     el.statusDot.classList.add('ok');
     const info = state.info || {};
     const host = info.host || (conn && conn.host) || '?';
     const port = info.port || (conn && conn.port) || '?';
-    let text = '已连接 · ' + host + ':' + port;
+    let text = tr('已连接 · ', "Connected · ") + host + ':' + port;
     if (info.version) text += ' · Redis ' + info.version;
     if (info.mode && info.mode !== 'standalone') text += ' · ' + info.mode;
     el.statusText.textContent = text;
   } else if (state.connectError) {
     el.statusDot.classList.add('err');
-    el.statusText.textContent = '连接失败';
+    el.statusText.textContent = tr('连接失败', "Connection failed");
   } else if (conn) {
-    el.statusText.textContent = '未连接 · ' + conn.name;
+    el.statusText.textContent = tr('未连接 · ', "Disconnected · ") + conn.name;
   } else {
-    el.statusText.textContent = '未连接';
+    el.statusText.textContent = tr('未连接', "Disconnected");
   }
 
   el.btnConnect.disabled = state.connecting || !state.activeId;
   el.btnConnect.classList.toggle('accent', !connected);
-  el.btnConnect.title = connected ? '重新连接' : '连接';
+  el.btnConnect.title = connected ? tr('重新连接', "Reconnect") : tr('连接', "Connect");
   if (state.connecting) el.btnConnect.replaceChildren(spinnerEl(15));
   else el.btnConnect.replaceChildren(icon('plug'));
 
   el.btnRefresh.disabled = !connected || state.connecting;
   el.btnSettings.classList.toggle('active', state.mode === 'manage');
-  el.btnSettings.title = state.mode === 'manage' ? '返回浏览' : '连接管理';
+  el.btnSettings.title = state.mode === 'manage' ? tr('返回浏览', "Back to keys") : tr('连接管理', "Manage connections");
 }
 
 function renderTabs() {
@@ -808,21 +886,21 @@ function renderWelcome() {
   if (state.connecting) {
     wrap.replaceChildren(h('div', { class: 'welcome' },
       h('div', { class: 'welcome-icon' }, spinnerEl(22)),
-      h('h2', { text: '正在连接 ' + (conn ? conn.name : 'Redis') + '…' }),
+      h('h2', { text: tr('正在连接 ', "Connecting to ") + (conn ? conn.name : 'Redis') + '…' }),
       h('p', { text: conn ? conn.host + ':' + conn.port + ' · db ' + state.db : '' })
     ));
     return;
   }
   if (state.connectError) {
     const actions = [];
-    if (conn) actions.push(h('button', { class: 'btn primary', type: 'button', onClick: () => connectTo(conn.id, conn.db) }, icon('plug'), '重试'));
-    if (conn) actions.push(h('button', { class: 'btn', type: 'button', onClick: () => openEditForm(conn) }, icon('edit'), '编辑连接'));
-    if (state.connections.length === 0) actions.push(h('button', { class: 'btn primary', type: 'button', onClick: bootstrap }, icon('refresh'), '重试'));
-    actions.push(h('button', { class: 'btn', type: 'button', onClick: openNewForm }, icon('plus'), '新建连接'));
-    actions.push(h('button', { class: 'btn ghost', type: 'button', onClick: openManage }, icon('settings'), '连接管理'));
+    if (conn) actions.push(h('button', { class: 'btn primary', type: 'button', onClick: () => connectTo(conn.id, conn.db) }, icon('plug'), tr('重试', "Retry")));
+    if (conn) actions.push(h('button', { class: 'btn', type: 'button', onClick: () => openEditForm(conn) }, icon('edit'), tr('编辑连接', "Edit connection")));
+    if (state.connections.length === 0) actions.push(h('button', { class: 'btn primary', type: 'button', onClick: bootstrap }, icon('refresh'), tr('重试', "Retry")));
+    actions.push(h('button', { class: 'btn', type: 'button', onClick: openNewForm }, icon('plus'), tr('新建连接', "New connection")));
+    actions.push(h('button', { class: 'btn ghost', type: 'button', onClick: openManage }, icon('settings'), tr('连接管理', "Manage connections")));
     wrap.replaceChildren(h('div', { class: 'welcome' },
       h('div', { class: 'welcome-icon error' }, icon('alert', 24)),
-      h('h2', { text: '连接失败' }),
+      h('h2', { text: tr('连接失败', "Connection failed") }),
       h('div', { class: 'welcome-error', text: state.connectError }),
       h('div', { class: 'welcome-actions' }, ...actions)
     ));
@@ -831,19 +909,19 @@ function renderWelcome() {
   if (state.connections.length === 0) {
     wrap.replaceChildren(h('div', { class: 'welcome' },
       h('div', { class: 'welcome-icon' }, icon('database', 24)),
-      h('h2', { text: '还没有 Redis 连接' }),
-      h('p', { text: '添加一个本机或远程的 Redis 地址，就可以在 OpenIDEA 里浏览键空间、查看值并执行只读查询。' }),
-      h('div', { class: 'welcome-actions' }, h('button', { class: 'btn primary', type: 'button', onClick: openNewForm }, icon('plus'), '新建连接'))
+      h('h2', { text: tr('还没有 Redis 连接', "Add your first Redis connection") }),
+      h('p', { text: tr('添加一个本机或远程的 Redis 地址，就可以在 OpenIDEA 里浏览键空间、查看值并执行只读查询。', "Connect to a local or remote Redis instance to browse keys, inspect values and run read-only commands.") }),
+      h('div', { class: 'welcome-actions' }, h('button', { class: 'btn primary', type: 'button', onClick: openNewForm }, icon('plus'), tr('新建连接', "New connection")))
     ));
     return;
   }
   wrap.replaceChildren(h('div', { class: 'welcome' },
     h('div', { class: 'welcome-icon' }, icon('database', 24)),
-    h('h2', { text: conn ? '连接到 ' + conn.name : '选择一个 Redis 连接' }),
-    h('p', { text: conn ? conn.host + ':' + conn.port + ' · db ' + conn.db : '在上方选择连接，或打开连接管理。' }),
+    h('h2', { text: conn ? tr('连接到 ', "Connect to ") + conn.name : tr('选择一个 Redis 连接', "Choose a connection") }),
+    h('p', { text: conn ? conn.host + ':' + conn.port + ' · db ' + conn.db : tr('在上方选择连接，或打开连接管理。', "Select a connection above or open connection settings.") }),
     h('div', { class: 'welcome-actions' },
-      conn ? h('button', { class: 'btn primary', type: 'button', onClick: () => connectTo(conn.id, conn.db) }, icon('plug'), '连接并浏览') : null,
-      h('button', { class: 'btn', type: 'button', onClick: openManage }, icon('settings'), '连接管理')
+      conn ? h('button', { class: 'btn primary', type: 'button', onClick: () => connectTo(conn.id, conn.db) }, icon('plug'), tr('连接并浏览', "Connect & browse")) : null,
+      h('button', { class: 'btn', type: 'button', onClick: openManage }, icon('settings'), tr('连接管理', "Manage connections"))
     )
   ));
 }
@@ -864,7 +942,7 @@ function updateHistory(op, payload) {
       syncConsoleHistory();
     } catch (e) {
       state.historyError = e.message;
-      if (op === 'record_filter') toast('历史保存失败：' + e.message);
+      if (op === 'record_filter') toast(tr('历史保存失败：', "Could not save history: ") + e.message);
     }
     if (state.mode === 'main' && state.tab === 'history') renderHistory();
   });
@@ -880,31 +958,31 @@ function recordFilterHistory(fullScan) {
 
 function renderHistory() {
   const conn = activeConn();
-  el.historyScope.textContent = (conn ? conn.name + ' · db' + state.db : '查询历史');
+  el.historyScope.textContent = (conn ? conn.name + ' · db' + state.db : tr('查询历史', "Query history"));
   const entries = state.history.filter(entry => entry.connId === state.activeId && entry.db === state.db && (state.historyKind === 'all' || entry.kind === state.historyKind));
   el.historyList.replaceChildren();
   if (state.historyError) {
     el.historyList.appendChild(h('div', { class: 'form-error', text: state.historyError }));
-    el.historyList.appendChild(h('button', { class: 'btn sm', type: 'button', onClick: () => updateHistory('history') }, '重试'));
+    el.historyList.appendChild(h('button', { class: 'btn sm', type: 'button', onClick: () => updateHistory('history') }, tr('重试', "Retry")));
   }
   if (!entries.length && !state.historyError) {
     el.historyList.appendChild(h('div', { class: 'empty' }, icon('history', 26),
-      h('div', { class: 'empty-title', text: '暂无查询历史' }),
-      h('div', { class: 'empty-sub', text: '当前连接和数据库的筛选条件、只读命令会显示在这里。' })));
+      h('div', { class: 'empty-title', text: tr('暂无查询历史', "No history yet") }),
+      h('div', { class: 'empty-sub', text: tr('当前连接和数据库的筛选条件、只读命令会显示在这里。', "Filters and commands for this connection and database will appear here.") })));
   }
   for (const entry of entries) {
     const filter = entry.kind === 'filter';
-    el.historyList.appendChild(h('button', { class: 'history-item', type: 'button', title: filter ? '复用筛选条件' : '回填命令，不自动执行', onClick: () => reuseHistory(entry) },
+    el.historyList.appendChild(h('button', { class: 'history-item', type: 'button', title: filter ? tr('复用筛选条件', "Run filter again") : tr('回填命令，不自动执行', "Fill in command without running it"), onClick: () => reuseHistory(entry) },
       h('span', { class: 'history-meta' }, icon(filter ? 'search' : 'terminal', 13),
-        h('span', { class: 'mini-badge', text: filter ? (entry.fullScan ? '全量筛选' : '筛选') : '命令台' }),
+        h('span', { class: 'mini-badge', text: filter ? (entry.fullScan ? tr('全量筛选', "Full scan") : tr('筛选', "Filter")) : tr('命令台', "Console") }),
         h('span', { text: 'db' + entry.db }),
-        h('time', { text: new Date(Number(entry.at)).toLocaleString('zh-CN', { hour12: false }) })),
+        h('time', { text: new Date(Number(entry.at)).toLocaleString(locale, { hour12: false }) })),
       h('span', { class: 'history-text', text: entry.text })));
   }
 }
 
 async function reuseHistory(entry) {
-  if (!isConnected()) { toast('请先连接 Redis'); return; }
+  if (!isConnected()) { toast(tr('请先连接 Redis', "Connect to Redis first")); return; }
   if (entry.kind === 'command') {
     setTab('console');
     el.consoleInput.value = entry.text;
@@ -962,7 +1040,7 @@ function finalizeTree(node) {
 
 function leafRow(key, label, depth) {
   const selected = state.detailKey === key;
-  const text = label === '' ? '(空)' : label;
+  const text = label === '' ? tr('(空)', "(empty)") : label;
   return h('div', {
     class: 'krow leaf' + (selected ? ' selected' : ''),
     style: { paddingLeft: (8 + depth * 14) + 'px' },
@@ -1004,7 +1082,7 @@ function renderKeyRows() {
     },
       h('span', { class: 'chev' }, icon('chevron-down', 14)),
       h('span', { class: 'kico' }, icon('folder', 14)),
-      h('span', { class: 'kname', text: child.name === '' ? '(空)' : child.name }),
+      h('span', { class: 'kname', text: child.name === '' ? tr('(空)', "(empty)") : child.name }),
       h('span', { class: 'kcount', text: String(child.count) })
     ));
   }
@@ -1025,21 +1103,21 @@ function renderBrowse() {
   nums.add(state.db);
   const dbMap = new Map(state.dbs.map(d => [d.db, d]));
   el.dbSelect.replaceChildren(...Array.from(nums).sort((a, b) => a - b).map(n => {
-    const label = dbMap.has(n) ? 'db' + n + ' · ' + fmtCount(dbMap.get(n).keys) + ' 键' : 'db' + n;
+    const label = dbMap.has(n) ? 'db' + n + ' · ' + fmtCount(dbMap.get(n).keys) + tr(' 键', " keys") : 'db' + n;
     return h('option', { value: String(n) }, label);
   }));
   el.dbSelect.value = String(state.db);
   el.btnClearPattern.hidden = !el.patternInput.value;
   el.btnScanAll.disabled = state.scanning && state.scanAll;
-  el.btnScanAll.textContent = state.scanning && state.scanAll ? '全量扫描中…' : (state.scanAll && state.scanCancelled && !state.scanDone ? '继续全量筛选' : '全量筛选');
+  el.btnScanAll.textContent = state.scanning && state.scanAll ? tr('全量扫描中…', "Scanning all keys…") : (state.scanAll && state.scanCancelled && !state.scanDone ? tr('继续全量筛选', "Resume full scan") : tr('全量筛选', "Full scan"));
 
   let meta = '';
-  if (state.scanError) meta = '扫描出错：' + state.scanError;
+  if (state.scanError) meta = tr('扫描出错：', "Scan failed: ") + state.scanError;
   else if (state.scanning) meta = state.keys.length
-    ? '正在扫描… 已扫描 ' + fmtCount(state.scanPages) + ' 页，已找到 ' + fmtCount(state.keys.length) + ' 个键'
-    : '正在扫描… 已扫描 ' + fmtCount(state.scanPages) + ' 页';
-  else if (!state.scanDone) meta = fmtCount(state.keys.length) + ' 个键（已扫描 ' + fmtCount(state.scanPages) + ' 页，' + (state.scanCancelled ? '已暂停' : '未完成') + '）';
-  else meta = fmtCount(state.keys.length) + ' 个键' + (state.scanAll ? '（全量扫描完成）' : '');
+    ? tr('正在扫描… 已扫描 ', "Scanning… ") + fmtCount(state.scanPages) + tr(' 页，已找到 ', " pages, found ") + fmtCount(state.keys.length) + tr(' 个键', " keys")
+    : tr('正在扫描… 已扫描 ', "Scanning… ") + fmtCount(state.scanPages) + tr(' 页', " pages");
+  else if (!state.scanDone) meta = fmtCount(state.keys.length) + tr(' 个键（已扫描 ', " keys (scanned ") + fmtCount(state.scanPages) + tr(' 页，', " pages, ") + (state.scanCancelled ? tr('已暂停', "paused") : tr('未完成', "incomplete")) + '）';
+  else meta = fmtCount(state.keys.length) + tr(' 个键', " keys") + (state.scanAll ? tr('（全量扫描完成）', " (scan complete)") : '');
   el.keysMeta.textContent = meta;
   el.keysMeta.title = meta;
 
@@ -1051,27 +1129,27 @@ function renderBrowse() {
     el.keysEmpty.hidden = false;
     el.keysEmpty.replaceChildren(
       h('div', { class: 'empty-icon' }, icon('alert', 26)),
-      h('div', { class: 'empty-title', text: '扫描键失败' }),
+      h('div', { class: 'empty-title', text: tr('扫描键失败', "Could not scan keys") }),
       h('div', { class: 'empty-sub', text: state.scanError }),
-      h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm primary', type: 'button', onClick: () => scanReset() }, icon('refresh'), '重试'))
+      h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm primary', type: 'button', onClick: () => scanReset() }, icon('refresh'), tr('重试', "Retry")))
     );
   } else if (state.keys.length === 0) {
     if (state.scanning) {
       el.keyList.appendChild(h('div', { class: 'list-state' }, spinnerEl(14),
-        h('span', { text: state.scanPages > 0 ? '正在扫描键空间… 已扫描 ' + fmtCount(state.scanPages) + ' 页' : '正在扫描键空间…' })));
+        h('span', { text: state.scanPages > 0 ? tr('正在扫描键空间… 已扫描 ', "Scanning keys… ") + fmtCount(state.scanPages) + tr(' 页', " pages") : tr('正在扫描键空间…', "Scanning keys…") })));
     } else if (!state.scanDone) {
       const pat = state.lastPattern || state.pattern;
       el.keysEmpty.hidden = false;
       el.keysEmpty.replaceChildren(
         h('div', { class: 'empty-icon' }, icon('search', 26)),
-        h('div', { class: 'empty-title', text: '扫描尚未完成' }),
+        h('div', { class: 'empty-title', text: tr('扫描尚未完成', "Scan incomplete") }),
         h('div', {
           class: 'empty-sub',
-          text: '已扫描 ' + fmtCount(state.scanPages) + ' 页'
-            + (pat && pat !== '*' ? '，暂未找到匹配「' + pat + '」的键' : '')
-            + '，仍有键空间未扫描，可以继续扫描。'
+          text: tr('已扫描 ', "Scanned ") + fmtCount(state.scanPages) + tr(' 页', " pages")
+            + (pat && pat !== '*' ? tr('，暂未找到匹配「', ", no matches yet for “") + pat + tr('」的键', "”") : '')
+            + tr('，仍有键空间未扫描，可以继续扫描。', ". Resume to search the remaining keys.")
         }),
-        h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm primary', type: 'button', onClick: () => scanMore() }, icon('refresh'), '继续扫描'))
+        h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm primary', type: 'button', onClick: () => scanMore() }, icon('refresh'), tr('继续扫描', "Resume scan")))
       );
     } else {
       const pat = state.lastPattern || state.pattern;
@@ -1079,9 +1157,9 @@ function renderBrowse() {
       el.keysEmpty.hidden = false;
       el.keysEmpty.replaceChildren(
         h('div', { class: 'empty-icon' }, icon('search', 26)),
-        h('div', { class: 'empty-title', text: hasPattern ? '没有匹配的键' : 'db' + state.db + ' 是空的' }),
-        h('div', { class: 'empty-sub', text: hasPattern ? '没有找到匹配「' + pat + '」的键，试试其它关键词或清空搜索。' : '这个数据库里没有任何键。' }),
-        hasPattern ? h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', type: 'button', onClick: clearPattern }, '清空搜索')) : null
+        h('div', { class: 'empty-title', text: hasPattern ? tr('没有匹配的键', "No matching keys") : 'db' + state.db + tr(' 是空的', " is empty") }),
+        h('div', { class: 'empty-sub', text: hasPattern ? tr('没有找到匹配「', "No keys matched “") + pat + tr('」的键，试试其它关键词或清空搜索。', "”. Try another pattern or clear the search.") : tr('这个数据库里没有任何键。', "This database has no keys.") }),
+        hasPattern ? h('div', { class: 'empty-actions' }, h('button', { class: 'btn sm', type: 'button', onClick: clearPattern }, tr('清空搜索', "Clear search"))) : null
       );
     }
   } else {
@@ -1093,10 +1171,10 @@ function renderBrowse() {
   if (!state.scanDone && !state.scanError) {
     el.moreWrap.hidden = false;
     el.btnMoreKeys.disabled = state.scanning;
-    if (state.scanning) el.btnMoreKeys.replaceChildren(spinnerEl(13), '正在扫描…');
-    else if (state.scanAll) el.btnMoreKeys.replaceChildren('继续全量筛选');
-    else if (state.keys.length > 0) el.btnMoreKeys.replaceChildren('加载更多（已加载 ' + fmtCount(state.keys.length) + ' 个键）');
-    else el.btnMoreKeys.replaceChildren('继续扫描');
+    if (state.scanning) el.btnMoreKeys.replaceChildren(spinnerEl(13), tr('正在扫描…', "Scanning…"));
+    else if (state.scanAll) el.btnMoreKeys.replaceChildren(tr('继续全量筛选', "Resume full scan"));
+    else if (state.keys.length > 0) el.btnMoreKeys.replaceChildren(tr('加载更多（已加载 ', "Load more (") + fmtCount(state.keys.length) + tr(' 个键）', " keys loaded)"));
+    else el.btnMoreKeys.replaceChildren(tr('继续扫描', "Resume scan"));
     el.btnCancelScan.hidden = !state.scanning;
   } else {
     el.moreWrap.hidden = true;
@@ -1106,7 +1184,7 @@ function renderBrowse() {
 
 function textCell(text, cls) {
   const empty = text === '';
-  return h('td', { class: cls + (empty ? ' nil' : ''), text: empty ? '（空）' : text });
+  return h('td', { class: cls + (empty ? ' nil' : ''), text: empty ? tr('（空）', "(empty)") : text });
 }
 
 function renderStreamEntry(entry) {
@@ -1118,9 +1196,9 @@ function renderStreamEntry(entry) {
   }
   const body = rows.length
     ? h('table', { class: 'vtable stream-table' },
-        h('thead', {}, h('tr', {}, h('th', { style: { width: '38%' }, text: '字段' }), h('th', { text: '值' }))),
+        h('thead', {}, h('tr', {}, h('th', { style: { width: '38%' }, text: tr('字段', "Field") }), h('th', { text: tr('值', "Value") }))),
         h('tbody', {}, ...rows))
-    : h('div', { class: 'inline-empty', text: '（该条目没有字段）' });
+    : h('div', { class: 'inline-empty', text: tr('（该条目没有字段）', "(no fields)") });
   return h('div', { class: 'stream-entry' }, h('div', { class: 'stream-id', text: id }), body);
 }
 
@@ -1131,15 +1209,15 @@ function renderDetailBody(d, v, kind) {
     const text = String(v.text == null ? '' : v.text);
     if (v.truncated) {
       b.appendChild(h('div', { class: 'notice' }, icon('alert', 14),
-        h('span', { text: '值较大（共 ' + fmtCount(v.length) + ' 字符），仅预览前 ' + fmtCount(text.length) + ' 个字符。' })));
+        h('span', { text: tr('值较大（共 ', "Large value (") + fmtCount(v.length) + tr(' 字符），仅预览前 ', " characters). Previewing the first ") + fmtCount(text.length) + tr(' 个字符。', " characters.") })));
     }
     if (text === '') {
-      b.appendChild(h('div', { class: 'inline-empty', text: '（空字符串）' }));
+      b.appendChild(h('div', { class: 'inline-empty', text: tr('（空字符串）', "(empty string)") }));
       return;
     }
     const pretty = tryPrettyJson(text);
     if (pretty !== null) {
-      b.appendChild(h('div', { class: 'json-line' }, h('span', { class: 'tag-json', text: 'JSON · 已格式化' })));
+      b.appendChild(h('div', { class: 'json-line' }, h('span', { class: 'tag-json', text: tr('JSON · 已格式化', "JSON · formatted") })));
       b.appendChild(h('pre', { class: 'value-pre', text: pretty }));
     } else {
       b.appendChild(h('pre', { class: 'value-pre', text }));
@@ -1148,10 +1226,10 @@ function renderDetailBody(d, v, kind) {
   }
   if (kind === 'hash') {
     const items = v.items || [];
-    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: '（空 Hash）' })); return; }
+    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: tr('（空 Hash）', "(empty hash)") })); return; }
     const rows = items.map(p => h('tr', {}, textCell(String(p[0]), 'key-cell'), textCell(String(p[1] == null ? '' : p[1]), 'val-cell')));
     b.appendChild(h('div', { class: 'vtable-wrap' }, h('table', { class: 'vtable' },
-      h('thead', {}, h('tr', {}, h('th', { style: { width: '38%' }, text: '字段' }), h('th', { text: '值' }))),
+      h('thead', {}, h('tr', {}, h('th', { style: { width: '38%' }, text: tr('字段', "Field") }), h('th', { text: tr('值', "Value") }))),
       h('tbody', {}, ...rows)
     )));
     return;
@@ -1159,20 +1237,20 @@ function renderDetailBody(d, v, kind) {
   if (kind === 'list') {
     const items = v.items || [];
     const offset = v.offset || 0;
-    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: '（空 List）' })); return; }
+    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: tr('（空 List）', "(empty list)") })); return; }
     const rows = items.map((it, i) => h('tr', {}, h('td', { class: 'idx', text: String(offset + i) }), textCell(String(it == null ? '' : it), 'val-cell')));
     b.appendChild(h('div', { class: 'vtable-wrap' }, h('table', { class: 'vtable' },
-      h('thead', {}, h('tr', {}, h('th', { style: { width: '46px' }, text: '#' }), h('th', { text: '值' }))),
+      h('thead', {}, h('tr', {}, h('th', { style: { width: '46px' }, text: '#' }), h('th', { text: tr('值', "Value") }))),
       h('tbody', {}, ...rows)
     )));
     return;
   }
   if (kind === 'set') {
     const items = v.items || [];
-    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: '（空 Set）' })); return; }
+    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: tr('（空 Set）', "(empty set)") })); return; }
     const rows = items.map(it => h('tr', {}, textCell(String(it == null ? '' : it), 'val-cell')));
     b.appendChild(h('div', { class: 'vtable-wrap' }, h('table', { class: 'vtable' },
-      h('thead', {}, h('tr', {}, h('th', { text: '成员' }))),
+      h('thead', {}, h('tr', {}, h('th', { text: tr('成员', "Member") }))),
       h('tbody', {}, ...rows)
     )));
     return;
@@ -1180,7 +1258,7 @@ function renderDetailBody(d, v, kind) {
   if (kind === 'zset') {
     const items = v.items || [];
     const offset = v.offset || 0;
-    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: '（空 ZSet）' })); return; }
+    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: tr('（空 ZSet）', "(empty sorted set)") })); return; }
     const rows = items.map((p, i) => h('tr', {},
       h('td', { class: 'idx', text: String(offset + i) }),
       textCell(String(p[0] == null ? '' : p[0]), 'val-cell'),
@@ -1189,8 +1267,8 @@ function renderDetailBody(d, v, kind) {
     b.appendChild(h('div', { class: 'vtable-wrap' }, h('table', { class: 'vtable' },
       h('thead', {}, h('tr', {},
         h('th', { style: { width: '46px' }, text: '#' }),
-        h('th', { text: '成员' }),
-        h('th', { style: { width: '72px', textAlign: 'right' }, text: '分数' })
+        h('th', { text: tr('成员', "Member") }),
+        h('th', { style: { width: '72px', textAlign: 'right' }, text: tr('分数', "Score") })
       )),
       h('tbody', {}, ...rows)
     )));
@@ -1198,12 +1276,12 @@ function renderDetailBody(d, v, kind) {
   }
   if (kind === 'stream') {
     const items = v.items || [];
-    if (v.limited) b.appendChild(h('div', { class: 'notice info' }, h('span', { text: '仅显示前 ' + fmtCount(items.length) + ' 条（共 ' + fmtCount(v.total) + ' 条）。' })));
-    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: '（空 Stream）' })); return; }
+    if (v.limited) b.appendChild(h('div', { class: 'notice info' }, h('span', { text: tr('仅显示前 ', "Showing the first ") + fmtCount(items.length) + tr(' 条（共 ', " of ") + fmtCount(v.total) + tr(' 条）。', " entries.") })));
+    if (!items.length) { b.appendChild(h('div', { class: 'inline-empty', text: tr('（空 Stream）', "(empty stream)") })); return; }
     for (const entry of items) b.appendChild(renderStreamEntry(entry));
     return;
   }
-  b.appendChild(h('div', { class: 'inline-empty', text: v.note || ('暂不支持查看 ' + (d.type || kind) + ' 类型的值') }));
+  b.appendChild(h('div', { class: 'inline-empty', text: v.note || (tr('暂不支持查看 ', "Cannot display ") + (d.type || kind) + tr(' 类型的值', " values yet")) }));
 }
 
 function renderDetailFooter(d, v, kind) {
@@ -1222,16 +1300,16 @@ function renderDetailFooter(d, v, kind) {
   }
   let info = '';
   if (total !== null && (kind === 'hash' || kind === 'set' || kind === 'list' || kind === 'zset')) {
-    info = '已加载 ' + fmtCount(loaded) + ' / ' + fmtCount(total);
+    info = tr('已加载 ', "Loaded ") + fmtCount(loaded) + ' / ' + fmtCount(total);
   } else if (kind === 'stream' && v.limited) {
-    info = '仅显示前 ' + fmtCount(loaded) + ' 条（共 ' + fmtCount(total || 0) + ' 条）';
+    info = tr('仅显示前 ', "Showing the first ") + fmtCount(loaded) + tr(' 条（共 ', " of ") + fmtCount(total || 0) + tr(' 条）', " entries)");
   }
   if (!info && !hasMore) { el.detailFooter.hidden = true; el.detailFooter.replaceChildren(); return; }
   const parts = [];
   if (info) parts.push(h('span', { class: 'footer-info', text: info, title: info }));
   if (hasMore) {
     parts.push(h('button', { class: 'btn sm', type: 'button', disabled: state.detailMoreLoading, onClick: loadMoreDetail },
-      ...(state.detailMoreLoading ? [spinnerEl(13), '加载中…'] : [icon('chevron-down', 14), '加载更多'])));
+      ...(state.detailMoreLoading ? [spinnerEl(13), tr('加载中…', "Loading…")] : [icon('chevron-down', 14), tr('加载更多', "Load more")])));
   }
   el.detailFooter.hidden = false;
   el.detailFooter.replaceChildren(...parts);
@@ -1249,18 +1327,18 @@ function renderDetail() {
   el.detailFooter.replaceChildren();
   el.detailFooter.hidden = true;
   if (state.detailLoading) {
-    el.detailBadges.appendChild(h('span', { class: 'badge', text: '读取中…' }));
-    el.detailBody.appendChild(h('div', { class: 'list-state' }, spinnerEl(16), h('span', { text: '正在读取键的值…' })));
+    el.detailBadges.appendChild(h('span', { class: 'badge', text: tr('读取中…', "Reading…") }));
+    el.detailBody.appendChild(h('div', { class: 'list-state' }, spinnerEl(16), h('span', { text: tr('正在读取键的值…', "Reading value…") })));
     return;
   }
   if (state.detailError) {
     el.detailBody.appendChild(h('div', { class: 'detail-error' },
       h('div', { class: 'welcome-icon error' }, icon('alert', 22)),
-      h('div', { class: 'detail-error-title', text: '读取失败' }),
+      h('div', { class: 'detail-error-title', text: tr('读取失败', "Read failed") }),
       h('div', { class: 'detail-error-msg', text: state.detailError }),
       h('div', { class: 'welcome-actions' },
-        h('button', { class: 'btn sm primary', type: 'button', onClick: () => openDetail(key) }, icon('refresh'), '重试'),
-        h('button', { class: 'btn sm', type: 'button', onClick: goBackToList }, '返回列表')
+        h('button', { class: 'btn sm primary', type: 'button', onClick: () => openDetail(key) }, icon('refresh'), tr('重试', "Retry")),
+        h('button', { class: 'btn sm', type: 'button', onClick: goBackToList }, tr('返回列表', "Back to keys"))
       )
     ));
     return;
@@ -1277,11 +1355,11 @@ function renderDetail() {
     ttlEl.dataset.ttlAt = String(at);
     el.detailBadges.appendChild(ttlEl);
   }
-  if (d.encoding) el.detailBadges.appendChild(h('span', { class: 'badge', text: '编码 ' + d.encoding, title: 'OBJECT ENCODING' }));
-  if (typeof d.memory === 'number') el.detailBadges.appendChild(h('span', { class: 'badge', text: '内存 ' + fmtBytes(d.memory), title: 'MEMORY USAGE' }));
-  if (kind === 'string') el.detailBadges.appendChild(h('span', { class: 'badge', text: fmtCount(v.length || 0) + ' 字符' }));
-  else if (kind === 'stream') el.detailBadges.appendChild(h('span', { class: 'badge', text: '共 ' + fmtCount(v.total || 0) + ' 条' }));
-  else if (typeof v.total === 'number') el.detailBadges.appendChild(h('span', { class: 'badge', text: '共 ' + fmtCount(v.total) + ' 项' }));
+  if (d.encoding) el.detailBadges.appendChild(h('span', { class: 'badge', text: tr('编码 ', "Encoding ") + d.encoding, title: 'OBJECT ENCODING' }));
+  if (typeof d.memory === 'number') el.detailBadges.appendChild(h('span', { class: 'badge', text: tr('内存 ', "Memory ") + fmtBytes(d.memory), title: 'MEMORY USAGE' }));
+  if (kind === 'string') el.detailBadges.appendChild(h('span', { class: 'badge', text: fmtCount(v.length || 0) + tr(' 字符', " characters") }));
+  else if (kind === 'stream') el.detailBadges.appendChild(h('span', { class: 'badge', text: tr('共 ', "Total: ") + fmtCount(v.total || 0) + tr(' 条', " entries") }));
+  else if (typeof v.total === 'number') el.detailBadges.appendChild(h('span', { class: 'badge', text: tr('共 ', "Total: ") + fmtCount(v.total) + tr(' 项', " items") }));
   renderDetailBody(d, v, kind);
   renderDetailFooter(d, v, kind);
 }
@@ -1297,9 +1375,9 @@ function renderConsole() {
   const frag = document.createDocumentFragment();
   if (state.consoleLog.length === 0) {
     frag.appendChild(h('div', { class: 'console-empty' },
-      h('div', {}, '只读命令台，可直接执行查询命令，例如'),
-      h('div', {}, h('code', { text: 'PING' }), '、', h('code', { text: 'GET key' }), '、', h('code', { text: 'HGETALL key' }), '、', h('code', { text: 'SCAN 0 MATCH user:* COUNT 50' })),
-      h('div', { class: 'console-empty-sub', text: '写命令与 SELECT / AUTH 等已被插件拦截；切换数据库请用键浏览顶部的 DB 选择。' })
+      h('div', {}, tr('只读命令台，可直接执行查询命令，例如', "Try a read-only command such as ")),
+      h('div', {}, h('code', { text: 'PING' }), tr('、', ', '), h('code', { text: 'GET key' }), tr('、', ', '), h('code', { text: 'HGETALL key' }), tr('、', ', '), h('code', { text: 'SCAN 0 MATCH user:* COUNT 50' })),
+      h('div', { class: 'console-empty-sub', text: tr('写命令与 SELECT / AUTH 等已被插件拦截；切换数据库请用键浏览顶部的 DB 选择。', "Writes, SELECT and AUTH are blocked. Switch databases in Keys.") })
     ));
   }
   for (const entry of state.consoleLog) {
@@ -1332,26 +1410,26 @@ function renderConnections() {
     const live = state.connectedId === c.id;
     const armed = state.deleteArmId === c.id;
     const badges = [h('span', { class: 'conn-name', text: c.name })];
-    if (live) badges.push(h('span', { class: 'mini-badge live', text: '当前连接' }));
+    if (live) badges.push(h('span', { class: 'mini-badge live', text: tr('当前连接', "Active") }));
     if (c.tls) badges.push(h('span', { class: 'mini-badge tls', text: 'TLS' }));
-    if (c.hasPassword) badges.push(h('span', { class: 'mini-badge pw', text: '已存密码' }));
+    if (c.hasPassword) badges.push(h('span', { class: 'mini-badge pw', text: tr('已存密码', "Password saved") }));
     return h('div', { class: 'conn-card' + (live ? ' live' : '') },
       h('div', { class: 'conn-name-row' }, ...badges),
       h('div', { class: 'conn-sub', text: c.host + ':' + c.port + ' · db' + c.db }),
       h('div', { class: 'conn-actions' },
-        h('button', { class: 'btn sm primary', type: 'button', onClick: () => connectTo(c.id, c.db) }, live ? '重连' : '连接'),
-        h('button', { class: 'btn sm', type: 'button', onClick: () => openEditForm(c) }, icon('edit'), '编辑'),
+        h('button', { class: 'btn sm primary', type: 'button', onClick: () => connectTo(c.id, c.db) }, live ? tr('重连', "Reconnect") : tr('连接', "Connect")),
+        h('button', { class: 'btn sm', type: 'button', onClick: () => openEditForm(c) }, icon('edit'), tr('编辑', "Edit")),
         h('button', {
           class: 'btn sm ' + (armed ? 'danger-solid' : 'danger'),
           type: 'button',
-          title: armed ? '再点一次确认删除' : '删除连接',
+          title: armed ? tr('再点一次确认删除', "Click again to delete") : tr('删除连接', "Delete connection"),
           onClick: () => onDeleteClick(c)
-        }, icon('trash'), armed ? '确认删除' : '删除')
+        }, icon('trash'), armed ? tr('确认删除', "Confirm") : tr('删除', "Delete"))
       )
     );
   });
   if (cards.length === 0) {
-    el.connList.replaceChildren(h('div', { class: 'list-empty', text: '还没有保存的连接，填写上方表单新建一个。' }));
+    el.connList.replaceChildren(h('div', { class: 'list-empty', text: tr('还没有保存的连接，填写上方表单新建一个。', "Use the form above to add a connection.") }));
   } else {
     el.connList.replaceChildren(...cards);
   }
@@ -1369,25 +1447,25 @@ function showFormError(msg) {
 
 function setFormBusy(busy) {
   el.connForm.querySelectorAll('input, button').forEach(node => { node.disabled = busy; });
-  el.btnSaveConnect.textContent = busy ? '保存中…' : '保存并连接';
+  el.btnSaveConnect.textContent = busy ? tr('保存中…', "Saving…") : tr('保存并连接', "Save & connect");
 }
 
 function populateForm() {
   const editing = state.editing;
-  el.connFormTitle.textContent = editing ? '编辑连接' : '新建连接';
+  el.connFormTitle.textContent = editing ? tr('编辑连接', "Edit connection") : tr('新建连接', "New connection");
   el.fName.value = editing ? editing.name : '';
   el.fHost.value = editing ? editing.host : '';
   el.fPort.value = editing ? String(editing.port) : '6379';
   el.fDb.value = editing ? String(editing.db) : '0';
   el.fTls.checked = editing ? !!editing.tls : false;
   el.fPassword.value = '';
-  el.fPassword.placeholder = editing && editing.hasPassword ? '仅原主机、端口和 TLS 不变时可留空沿用' : '无密码可留空';
+  el.fPassword.placeholder = editing && editing.hasPassword ? tr('仅原主机、端口和 TLS 不变时可留空沿用', "Leave blank only if host, port and TLS are unchanged") : tr('无密码可留空', "Optional");
   el.clearPwRow.hidden = !(editing && editing.hasPassword);
   el.fClearPw.checked = false;
   clearFormError();
   el.connForm.querySelectorAll('input, button').forEach(node => { node.disabled = false; });
   el.btnFormCancel.hidden = state.connections.length === 0;
-  el.btnSaveConnect.textContent = '保存并连接';
+  el.btnSaveConnect.textContent = tr('保存并连接', "Save & connect");
   el.btnSaveOnly.hidden = false;
   el.connFormCard.hidden = false;
   setTimeout(() => { try { el.fHost.focus(); } catch (e) { /* ignore */ } }, 40);
@@ -1496,11 +1574,11 @@ async function deleteConnection(c) {
       state.formOpen = true;
       state.editing = null;
     }
-    toast('连接已删除');
+    toast(tr('连接已删除', "Connection deleted"));
     render();
     if (state.mode === 'manage' && state.formOpen) populateForm();
   } catch (e) {
-    toast('删除失败：' + (e && e.message ? e.message : String(e)));
+    toast(tr('删除失败：', "Delete failed: ") + (e && e.message ? e.message : String(e)));
     if (state.mode === 'manage') renderConnections();
   }
 }
@@ -1512,15 +1590,15 @@ async function saveConnection(intent) {
   const dbRaw = el.fDb.value.trim() === '' ? '0' : el.fDb.value.trim();
   const port = Number(portRaw);
   const db = Number(dbRaw);
-  if (!host) { showFormError('请填写主机地址。'); el.fHost.focus(); return; }
-  if (!Number.isInteger(port) || port < 1 || port > 65535) { showFormError('端口需为 1–65535 之间的整数。'); el.fPort.focus(); return; }
-  if (!Number.isInteger(db) || db < 0 || db > 4095) { showFormError('DB 序号需为 0–4095 之间的整数。'); el.fDb.focus(); return; }
+  if (!host) { showFormError(tr('请填写主机地址。', "Enter a host.")); el.fHost.focus(); return; }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { showFormError(tr('端口需为 1–65535 之间的整数。', "Enter a port from 1 to 65535.")); el.fPort.focus(); return; }
+  if (!Number.isInteger(db) || db < 0 || db > 4095) { showFormError(tr('DB 序号需为 0–4095 之间的整数。', "Enter a database number from 0 to 4095.")); el.fDb.focus(); return; }
   const payload = { name: el.fName.value.trim(), host, port, db, tls: el.fTls.checked, password: el.fPassword.value };
   if (state.editing) {
     const old = state.editing;
     if (old.hasPassword && (host !== old.host || port !== old.port || payload.tls !== old.tls)
         && !payload.password && !el.fClearPw.checked) {
-      showFormError('主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。');
+      showFormError(tr('主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。', "Host, port or TLS changed. Re-enter the password or clear the saved password."));
       el.fPassword.focus();
       return;
     }
@@ -1541,7 +1619,7 @@ async function saveConnection(intent) {
       state.mode = 'main';
       await connectTo(savedId, db);
     } else {
-      toast('连接已保存');
+      toast(tr('连接已保存', "Connection saved"));
       if (!state.connections.some(c => c.id === state.activeId)) {
         state.activeId = state.connections[0] ? state.connections[0].id : null;
       }
@@ -1613,7 +1691,7 @@ async function connectTo(connId, dbOverride) {
 
 async function bootstrap() {
   if (!hasHost) {
-    state.connectError = '当前页面没有 OpenIDEA 的页面桥接（window.openidea），无法调用 redis-cli。请在 OpenIDEA 的 Redis 侧边栏中打开本面板。';
+    state.connectError = tr('当前页面没有 OpenIDEA 的页面桥接（window.openidea），无法调用 redis-cli。请在 OpenIDEA 的 Redis 侧边栏中打开本面板。', "Open the Redis panel inside OpenIDEA to use redis-cli.");
     render();
     return;
   }
@@ -1888,7 +1966,7 @@ async function loadMoreDetail() {
   } catch (e) {
     if (token !== state.detailToken) return;
     state.detailMoreLoading = false;
-    toast('加载更多失败：' + (e && e.message ? e.message : String(e)));
+    toast(tr('加载更多失败：', "Could not load more: ") + (e && e.message ? e.message : String(e)));
     if (state.detail) renderDetailFooter(state.detail, state.detail.value || {}, state.detail.value ? state.detail.value.kind : 'other');
   }
 }
@@ -1912,22 +1990,22 @@ async function refreshAll() {
   }
   if (state.tab !== 'browse') {
     await loadKeyspace();
-    toast('已刷新');
+    toast(tr('已刷新', "Refreshed"));
     return;
   }
   const openKey = state.detailKey;
   await loadKeyspace();
   await scanReset(true);
   if (openKey && state.detailKey === openKey && isConnected()) await openDetail(openKey);
-  toast('已刷新');
+  toast(tr('已刷新', "Refreshed"));
 }
 
 function copyDetailValue() {
   if (!state.detail) return;
   const v = state.detail.value || {};
   const text = detailValueText(state.detail);
-  if (text === '' && v.kind !== 'string') { toast('该类型暂不支持复制值'); return; }
-  copyText(text, '值');
+  if (text === '' && v.kind !== 'string') { toast(tr('该类型暂不支持复制值', "Copy is unavailable for this type")); return; }
+  copyText(text, tr('值', "Value"));
 }
 
 function trimConsoleLog() {
@@ -1937,8 +2015,8 @@ function trimConsoleLog() {
 async function consoleSubmit() {
   const input = el.consoleInput.value.trim();
   if (!input) return;
-  if (!state.connectedId) { toast('请先连接 Redis'); return; }
-  if (consoleBusy) { toast('上一条命令还在执行，请稍候'); return; }
+  if (!state.connectedId) { toast(tr('请先连接 Redis', "Connect to Redis first")); return; }
+  if (consoleBusy) { toast(tr('上一条命令还在执行，请稍候', "Wait for the previous command to finish")); return; }
   consoleBusy = true;
   const connId = state.connectedId;
   const db = state.db;
@@ -1972,6 +2050,8 @@ function setTab(tab) {
 }
 
 function bindEvents() {
+  $('btnStar').addEventListener('click', () => rpc('open_repository').catch(() => toast(tr('无法打开 GitHub，请检查浏览器设置', "Cannot open GitHub. Check your browser settings."))));
+  $('btnFeedback').addEventListener('click', () => rpc('open_feedback').catch(() => toast(tr('无法打开反馈页面，请检查浏览器设置', "Cannot open the feedback page. Check your browser settings."))));
   el.connSelect.addEventListener('change', () => {
     const value = el.connSelect.value;
     if (value === '__manage__') { openManage(); return; }
@@ -2048,7 +2128,7 @@ function bindEvents() {
   el.dbSelect.addEventListener('change', () => { switchDb(Number(el.dbSelect.value)); });
 
   el.btnDetailBack.addEventListener('click', goBackToList);
-  el.btnDetailCopyKey.addEventListener('click', () => { if (state.detailKey) copyText(state.detailKey, '键名'); });
+  el.btnDetailCopyKey.addEventListener('click', () => { if (state.detailKey) copyText(state.detailKey, tr('键名', "Key")); });
   el.btnDetailCopyVal.addEventListener('click', copyDetailValue);
   el.btnDetailRefresh.addEventListener('click', () => { if (state.detailKey) openDetail(state.detailKey); });
 
@@ -2100,7 +2180,9 @@ function bindEvents() {
   });
 }
 
+
 function init() {
+  localizeTemplate();
   hydrateStaticIcons();
   bindEvents();
   render();

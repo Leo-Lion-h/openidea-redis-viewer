@@ -1,90 +1,63 @@
 # Redis Viewer for OpenIDEA
 
-在 OpenIDEA 里直接浏览和查询 Redis 的插件：多连接管理、键空间浏览与搜索、类型化值查看、TTL、只读命令台与查询历史。
+在 OpenIDEA 里查 Redis 键、看过期时间、验证缓存内容。无需离开编辑器，也不用切换到终端。
 
-![icon](icon.svg)
+[下载安装包](https://github.com/Leo-Lion-h/openidea-redis-viewer/releases/latest) · [反馈问题](https://github.com/Leo-Lion-h/openidea-redis-viewer/issues/new) · [English](#english) · [MIT](LICENSE)
 
-## 功能
+| 按前缀浏览键 | 在只读命令台核对数据 |
+| --- | --- |
+| ![按冒号分组的购物车、订单和用户键](docs/images/browse.png) | ![用 TYPE、HGETALL 和 TTL 检查示例用户](docs/images/console.png) |
 
-- **多连接管理**：保存多个 Redis 实例（主机、端口、DB、TLS、密码），支持编辑、删除、切换和重连。密码只保存在本机插件存储目录，编辑连接时可选择保留或清除已存密码。
-- **键空间浏览**：基于 `SCAN` 增量加载（不会在大库上阻塞），按 `:` 前缀分组为可折叠的树。支持 `*`、`?`、`[]` 通配搜索；普通搜索词会先用 `EXISTS` 精确检查，未命中再回退到模糊 `SCAN`。搜索时自动分批扫描直到命中或游标结束，实时显示扫描进度，可暂停后从当前游标继续；游标未结束前不会误报“没有匹配的键”。搜索栏旁的「全量筛选」会自动扫描整个 DB 直到游标结束，找出全部匹配键，支持暂停后继续，结果超过 1000 条时使用虚拟列表渲染。可在 0–15 号 DB 间切换并显示各 DB 的键数量。
-- **类型化值查看**：支持 string、hash、list、set、zset、stream。显示类型、TTL 实时倒计时、编码、内存占用和总项数；JSON 字符串自动格式化；大字符串截断预览；hash/set/list/zset 支持分页「加载更多」。
-- **只读命令台**：可直接执行 `PING`、`GET`、`HGETALL`、`SCAN`、`INFO` 等只读查询命令，带命令历史和结果格式化。写命令以及 `SELECT`、`AUTH`、`HELLO`、`QUIT`、`RESET` 会在插件侧被拦截。
-- **查询历史**：筛选条件和只读命令按连接与 DB 保存在本机，合计保留最近 100 条；点击筛选可重新执行，点击命令只回填不自动执行。被拦截的写命令及认证命令不会记录。
-- **复制**：一键复制键名、值或命令结果。
-- 界面跟随 OpenIDEA 的浅色/深色主题。
+截图来自当前源码，使用示例数据。插件市场、GitHub Release 和主分支的版本可能不同。
 
-## 权限说明
+## 快速开始
 
-插件申请了以下能力，均用于完成上述功能：
+1. 安装支持 --json 的 **redis-cli**。macOS 可通过 Homebrew 安装 Redis。运行 redis-cli --version 确认命令可用。
+2. 打开 **设置 → 插件 → 插件市场**，搜索 **Redis Viewer**。也可以下载 Release 中的 .oiplugin 文件，通过插件页齿轮菜单选择 **从磁盘安装插件**。
+3. 按提示授权。如果 OpenIDEA 找不到 redis-cli，在 **已安装 → Redis Viewer → 权限** 中选择本机可执行文件。
+4. 点击右侧 **Redis**，新建连接并选择 **保存并连接**。如果图标不见了，点击侧栏的 **… → 更多工具窗口 → Redis** 即可重新打开。
 
-- **`process:redis-cli`（高）**：OpenIDEA 插件运行在 WebAssembly 沙箱中，只有 HTTP(S) 取回能力，没有原始 TCP，无法直接与 Redis 的 RESP 协议通信。因此插件调用本机已安装的 `redis-cli` 来连接 Redis 并执行浏览与只读查询。插件只直接启动 `redis-cli` 子进程，不经过 shell；主机、端口、命令等作为独立参数传入；连接密码通过 `REDISCLI_AUTH` 环境变量传递，不出现在命令行参数中；不读写项目文件，也不执行任意本地命令。授权时 OpenIDEA 会把 `redis-cli` 固定为绝对路径并记录文件哈希，二进制被替换后需要重新授权。
-- **`storage`（低）**：在本机插件存储目录保存 Redis 连接配置（主机、端口、库、TLS 标记和密码），仅当前插件可读。
-- **`clipboard`（中）**：将键名、值或查询结果复制到系统剪贴板。
+## 从一个键开始
 
-插件没有申请网络权限，页面内没有外链脚本或远程资源。
+假设你在排查用户缓存为什么没过期。
 
-## 环境要求
+- **找键**　输入 user:1001 优先精确查找。只知道前缀时输入 user:*，用「全量筛选」分批扫描当前数据库。可以暂停后继续。普通搜索最多自动加载 1,000 个键。
+- **看内容**　点击键查看类型、TTL、编码和内存占用。支持 String、Hash、List、Set、Sorted Set 和 Stream。JSON 字符串自动格式化，大字符串只预览部分内容。
+- **核对结果**　在命令台依次运行 TYPE user:1001 和 TTL user:1001。写命令、AUTH 和 SELECT 会被拦截，请在键浏览页切换 DB。
+- **重复查询**　历史面板按连接和数据库展示记录。点击筛选条件会重新搜索，点击命令只回填，按回车才执行。
 
-- OpenIDEA 1.0.62 或更高版本（插件 API 1.19+）。
-- 本机已安装 `redis-cli`（例如 macOS Homebrew：`brew install redis`），版本建议 6.2+（需要 `--json` 输出）。
+全量扫描使用 SCAN。大库扫描会产生额外请求，数据变化时结果不代表某一时刻的快照。目前支持单机 Redis，暂不支持 Cluster 和 Sentinel。
 
-## 安装
+## 语言与反馈
 
-### 从插件市场安装
+从 0.1.4 起，面板加载时读取系统 WebView 提供的语言。中文环境使用简体中文，其他语言使用英文。调整系统语言后，重新加载插件或重启 OpenIDEA。连接名、键名和查询结果保留原文。
 
-在 OpenIDEA 中打开 `设置 › 插件 › 插件市场`，搜索 **Redis Viewer** 安装，并按提示授权 `process:redis-cli`。如果 IDE 找不到 `redis-cli`，在 `设置 › 插件 › 已安装 › Redis Viewer` 中为 `process:redis-cli` 选择可执行文件（如 `/opt/homebrew/bin/redis-cli`）。
+如果这个工具帮你解决了问题，欢迎在 [GitHub 主页](https://github.com/Leo-Lion-h/openidea-redis-viewer) 点 **Star**。也可以直接点面板右上角的 **反馈 ↗** [提交 Issue](https://github.com/Leo-Lion-h/openidea-redis-viewer/issues/new)。请附上系统、OpenIDEA、插件及 redis-cli 版本，说明复现步骤和预期结果。请勿贴出密码、内部地址或真实业务数据。
 
-### 本地开发链接
+## 权限与本地数据
 
-1. 构建 WASM 组件到 `dist/plugin.wasm`（见下文）。
-2. 编辑 `~/Library/Application Support/ai.l0ng.openidea/plugins/links.json`，把本目录加入 `paths`：
+| 权限 | 用途 |
+| --- | --- |
+| process:redis-cli | 直接启动本机 redis-cli，通过 REDISCLI_AUTH 环境变量传递密码。更换可执行文件后可能需要重新授权。 |
+| storage | 在本机插件目录保存连接信息、密码及最近 100 条筛选和命令记录。请保护本机账户，避免在命令中输入敏感内容。 |
+| clipboard | 复制键名和值。 |
 
-   ```json
-   { "paths": ["/path/to/openidea-redis-viewer"] }
-   ```
+建议使用只读 Redis 账户。修改主机、端口或 TLS 后，需重新输入密码或明确清除已保存的密码。Star 和反馈入口仅打开固定的 GitHub 页面，不会附带连接信息或查询内容。
 
-3. 在 IDE 的 `设置 › 插件 › 已安装` 中找到「为开发而链接」下的 Redis Viewer，点击授权并勾选所需权限。
+## English
 
-## 使用
+**Browse Redis keys, inspect values and check TTLs without leaving OpenIDEA.** Redis Viewer supports standalone Redis, prefix grouping, resumable scans, formatted JSON and a read-only console.
 
-1. 点击右侧工具条中的 **Redis** 图标，或通过 `视图 › 工具窗口 › Redis` / 命令面板执行 `Redis Viewer: 打开 Redis 面板`。
-2. 填写主机、端口、DB（需要时填写密码），点击「保存并连接」。
-3. 在「键浏览」里选择 DB、搜索或展开分组查看键；点击键查看值。
-4. 在「命令台」里输入只读命令，回车执行；`↑` / `↓` 浏览历史。
+1. Install redis-cli with --json support. Find **Redis Viewer** in the OpenIDEA plugin marketplace or install a [release package](https://github.com/Leo-Lion-h/openidea-redis-viewer/releases/latest) from disk.
+2. Grant access to your local redis-cli, plugin storage and clipboard. Open **More Tool Windows → Redis**, add a connection and choose **Save & connect**.
+3. Search for an exact key or run a **Full scan** with a pattern such as user:*. In **History**, selecting a command fills the input without executing it.
 
-## 构建
+The panel uses Simplified Chinese for Chinese locales and English otherwise. Passwords and the last 100 filters and commands are stored locally. Use a read-only account. Remove secrets and private data before [reporting an issue](https://github.com/Leo-Lion-h/openidea-redis-viewer/issues/new).
 
-需要 Rust stable 工具链并安装 `wasm32-wasip2` 目标：
+## 本地开发
 
-```sh
-rustup target add wasm32-wasip2
-cargo build --release --target wasm32-wasip2
-mkdir -p dist
-cp target/wasm32-wasip2/release/openidea_plugin_redis_viewer.wasm dist/plugin.wasm
-```
+准备 Rust stable、wasm32-wasip2 目标和 OpenIDEA 插件 CLI。在仓库根目录执行 cargo test，再执行 openidea-plugin build 和 openidea-plugin check。使用 openidea-plugin link 将本地目录链接到 IDE，调试完成后执行 openidea-plugin unlink。
 
-也可以使用 OpenIDEA 官方插件 CLI（见 [openidea-plugins](https://github.com/l0ng-ai/openidea-plugins)）：
-
-```sh
-openidea-plugin build
-openidea-plugin pack . --key /path/to/hanliqun.key --publisher hanliqun
-```
-
-## 目录结构
-
-- `plugin.toml`：插件清单、视图与命令贡献、能力声明。
-- `src/lib.rs`：WASM 后端，负责连接配置存储、调用 `redis-cli`、SCAN/键详情/只读命令的 RPC 处理。
-- `web/index.html`：工具窗界面（单文件，无外部依赖）。
-- `vendor/openidea-plugin`：随仓库携带的 OpenIDEA Rust 插件 SDK（来自 [l0ng-ai/openidea](https://github.com/l0ng-ai/openidea) `sdk/rust/openidea-plugin`）。
-
-## 已知限制
-
-- 仅支持单机（standalone）Redis，暂不支持 Cluster / Sentinel。
-- 命令台为只读，写操作请使用 `redis-cli` 或其他客户端。
-- 连接配置（含密码）以本机插件存储保存，请确保本机账户安全。
-- 默认浏览按需加载，普通搜索最多自动加载 1000 个键；需要完整结果时使用「全量筛选」。大集合按页加载，每页 200 项。
-
-## 许可
-
-[MIT](LICENSE)
+- [src/lib.rs](src/lib.rs) 负责连接、查询、命令限制和宿主交互。
+- [web/index.html](web/index.html) 包含工具窗口、主题和双语界面。
+- [vendor/openidea-plugin](vendor/openidea-plugin) 为随仓库提供的 [OpenIDEA Rust SDK](https://github.com/l0ng-ai/openidea)。
