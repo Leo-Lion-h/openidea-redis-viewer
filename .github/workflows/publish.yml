@@ -1,0 +1,18 @@
+name: Publish signed Redis Viewer 0.1.3
+on:
+  push:
+    branches: [release-asset-0.1.3]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          echo "b205cfa3b6c0bb9026163976376a5bb021e1531e151cee2a68aa7dd20f00d993  hanliqun.redis-viewer-0.1.3.oiplugin" | sha256sum -c -
+          gh release create v0.1.3 hanliqun.redis-viewer-0.1.3.oiplugin --verify-tag --title 'Redis Viewer 0.1.3' --notes '修改主机、端口或 TLS 后需重新输入或明确清除已保存的密码。包含全库筛选、暂停恢复和本地查询历史。'
+        env:
+          GH_TOKEN: ${{ github.token }}
