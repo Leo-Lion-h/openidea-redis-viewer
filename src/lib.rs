@@ -645,6 +645,10 @@ impl RedisViewer {
         let mut list = load_connections().map_err(host_error)?;
         let saved_id;
         if let Some(existing) = id.and_then(|id| list.iter_mut().find(|c| c.id == id)) {
+            let endpoint_changed = existing.host != host || existing.port != port || existing.tls != tls;
+            if endpoint_changed && !existing.password.is_empty() && password.is_empty() && !clear_password {
+                return Err("主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。".into());
+            }
             saved_id = existing.id.clone();
             existing.name = name;
             existing.host = host;

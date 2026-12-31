@@ -1381,7 +1381,7 @@ function populateForm() {
   el.fDb.value = editing ? String(editing.db) : '0';
   el.fTls.checked = editing ? !!editing.tls : false;
   el.fPassword.value = '';
-  el.fPassword.placeholder = editing && editing.hasPassword ? '已保存密码，留空保持不变' : '无密码可留空';
+  el.fPassword.placeholder = editing && editing.hasPassword ? '仅原主机、端口和 TLS 不变时可留空沿用' : '无密码可留空';
   el.clearPwRow.hidden = !(editing && editing.hasPassword);
   el.fClearPw.checked = false;
   clearFormError();
@@ -1517,7 +1517,14 @@ async function saveConnection(intent) {
   if (!Number.isInteger(db) || db < 0 || db > 4095) { showFormError('DB 序号需为 0–4095 之间的整数。'); el.fDb.focus(); return; }
   const payload = { name: el.fName.value.trim(), host, port, db, tls: el.fTls.checked, password: el.fPassword.value };
   if (state.editing) {
-    payload.id = state.editing.id;
+    const old = state.editing;
+    if (old.hasPassword && (host !== old.host || port !== old.port || payload.tls !== old.tls)
+        && !payload.password && !el.fClearPw.checked) {
+      showFormError('主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。');
+      el.fPassword.focus();
+      return;
+    }
+    payload.id = old.id;
     payload.clearPassword = el.fClearPw.checked;
   }
   setFormBusy(true);
