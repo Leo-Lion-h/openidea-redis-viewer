@@ -26,7 +26,30 @@
 - **核对结果**　在命令台依次运行 TYPE user:1001 和 TTL user:1001。写命令、AUTH 和 SELECT 会被拦截，请在键浏览页切换 DB。
 - **重复查询**　历史面板按连接和数据库展示记录。点击筛选条件会重新搜索，点击命令只回填，按回车才执行。
 
-全量扫描使用 SCAN。大库扫描会产生额外请求，数据变化时结果不代表某一时刻的快照。目前支持单机 Redis，暂不支持 Cluster 和 Sentinel。
+全量扫描使用 SCAN。大库扫描会产生额外请求，数据变化时结果不代表某一时刻的快照。支持单机 Redis 和 Redis Cluster，暂不支持 Sentinel。
+
+## 集群、隧道与大 Key 分析
+
+以下功能从 0.1.5 开始提供。新建连接时选择普通直连、Redis Cluster 或 SSH 隧道。已有连接默认继续直连。
+
+### Redis Cluster
+
+填写一个可信的集群入口，勾选 **Redis Cluster** 并连接。核对 CLUSTER SLOTS 返回的所有主节点后，再确认使用当前凭据访问它们。当前只使用 DB 0，要求各主节点从本机直连可达。
+
+键浏览会逐个扫描主节点。单键查询按 Redis 槽位路由，支持花括号标签。命令台中的 SCAN、INFO 和 DBSIZE 只查询入口节点，多键请求须在同一槽位。迁槽或故障切换后请重新连接。
+
+### SSH 本地转发
+
+1. 在 OpenIDEA 插件权限中允许可选的 **process:ssh**，选择本机 OpenSSH。请先通过可信渠道核对跳板机的主机指纹，并将它保存到本机 known_hosts。
+2. 上方的 Redis 主机和端口填写从跳板机访问的地址。勾选 **SSH 隧道**，填写跳板机、SSH 用户及端口，选择未占用的本地端口。
+3. 使用默认 SSH 密钥、可用的 SSH Agent 或指定私钥绝对路径。插件只保存路径，不保存私钥内容。采用非交互认证，不读取 SSH 配置文件或密码，不支持需要交互输入口令的密钥。
+4. 连接成功后，点击 **断开 SSH** 可停止转发。隧道只监听 127.0.0.1。单端口隧道不支持同时连接 Cluster。普通直连无需 SSH 权限。
+
+### 找出占用内存较多的键
+
+打开 **大 Key**，可填写键模式、最小内存和检查上限，点击 **开始分析**。默认最多检查 200 个不同的键，单次最多 10,000 个。结果按内存降序展示前 50 个，点击键名打开详情。暂停后可继续，切换连接或数据库会重置结果。
+
+插件分批执行 SCAN，逐键调用 MEMORY USAGE SAMPLES 5。集合大小是估算值，检查上限限制的是匹配键数，稀疏模式仍可能扫描整个库。结果仅代表本次检查范围。请在低峰期运行，并确认账号有相应的只读权限。
 
 ## 语言与反馈
 
@@ -39,18 +62,21 @@
 | 权限 | 用途 |
 | --- | --- |
 | process:redis-cli | 直接启动本机 redis-cli，通过 REDISCLI_AUTH 环境变量传递密码。更换可执行文件后可能需要重新授权。 |
+| process:ssh（可选） | 仅在 SSH 模式下建立本地转发，使用严格主机密钥校验。 |
 | storage | 在本机插件目录保存连接信息、密码及最近 100 条筛选和命令记录。请保护本机账户，避免在命令中输入敏感内容。 |
 | clipboard | 复制键名和值。 |
 
-建议使用只读 Redis 账户。修改主机、端口或 TLS 后，需重新输入密码或明确清除已保存的密码。Star 和反馈入口仅打开固定的 GitHub 页面，不会附带连接信息或查询内容。
+建议使用只读 Redis 账户。修改主机、端口、TLS、集群模式或 SSH 参数后，需重新输入密码或明确清除已保存的密码。Star 和反馈入口仅打开固定的 GitHub 页面，不会附带连接信息或查询内容。
 
 ## English
 
-**Browse Redis keys, inspect values and check TTLs without leaving OpenIDEA.** Redis Viewer supports standalone Redis, prefix grouping, resumable scans, formatted JSON and a read-only console.
+**Browse Redis keys, inspect values and check TTLs without leaving OpenIDEA.** Redis Viewer supports standalone Redis, Redis Cluster, SSH tunnels, big key analysis, prefix grouping, resumable scans, formatted JSON and a read-only console.
 
 1. Install redis-cli with --json support. Find **Redis Viewer** in the OpenIDEA plugin marketplace or install a [release package](https://github.com/Leo-Lion-h/openidea-redis-viewer/releases/latest) from disk.
 2. Grant access to your local redis-cli, plugin storage and clipboard. Open **More Tool Windows → Redis**, add a connection and choose **Save & connect**.
 3. Search for an exact key or run a **Full scan** with a pattern such as user:*. In **History**, selecting a command fills the input without executing it.
+
+For **Cluster**, verify the discovered primaries and ensure they are reachable from your machine. Only DB 0 is supported. For **SSH**, use a trusted OpenSSH host and key authentication. SSH forwarding and Cluster are separate modes. **Big keys** checks up to 200 keys by default and ranks up to 50 by estimated memory usage. Run it off peak.
 
 The panel uses Simplified Chinese for Chinese locales and English otherwise. Passwords and the last 100 filters and commands are stored locally. Use a read-only account. Remove secrets and private data before [reporting an issue](https://github.com/Leo-Lion-h/openidea-redis-viewer/issues/new).
 

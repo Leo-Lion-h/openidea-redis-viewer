@@ -289,6 +289,17 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 /* Toast */
 .toast { position: fixed; left: 50%; bottom: 16px; transform: translate(-50%, 8px); background: var(--fg-strong); color: var(--bg-elev); padding: 6px 14px; border-radius: 8px; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 50; max-width: 85%; text-align: center; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); word-break: break-word; }
 .toast.show { opacity: .96; transform: translate(-50%, 0); }
+
+.tabs-row { overflow-x:auto; }
+.segmented { flex:none; }
+#sshFields, #sizePanel { padding:10px; gap:10px; }
+#sshFields { display:grid; border:1px solid var(--border); border-radius:8px; }
+#sizePanel { overflow:auto; }
+.size-note { color:var(--fg-muted); line-height:1.55; font-size:12px; }
+.size-result { display:grid; grid-template-columns:26px minmax(0,1fr) auto; align-items:center; width:100%; padding:9px 6px; text-align:left; color:inherit; background:none; border:0; border-bottom:1px solid var(--border); cursor:pointer; }
+.size-result:hover { background:var(--bg-hover); }
+.size-key { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-family:var(--font-mono); }
+#sizeProgress { overflow-wrap:anywhere; }
 </style>
 </head>
 <body>
@@ -311,6 +322,7 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
       <span id="statusDot" class="dot"></span>
       <span id="statusText">未连接</span>
       <div class="github-actions">
+        <button id="closeTunnel" type="button" hidden>断开 SSH</button>
         <button id="btnStar" type="button" title="在 GitHub 打开项目主页，喜欢的话可以点 Star">☆ Star</button>
         <button id="btnFeedback" type="button" title="在 GitHub 新建 Issue，请勿填写密码或业务数据">反馈 ↗</button>
       </div>
@@ -321,6 +333,7 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
     <div class="segmented" role="tablist">
       <button id="tabBrowse" class="seg-btn on" type="button" role="tab" aria-controls="browsePanel" aria-selected="true"><span class="ic" data-icon="key"></span><span>键浏览</span></button>
       <button id="tabConsole" class="seg-btn" type="button" role="tab" aria-controls="consolePanel" aria-selected="false"><span class="ic" data-icon="terminal"></span><span>命令台</span></button>
+      <button id="tabSize" class="seg-btn" type="button" role="tab" aria-controls="sizePanel" aria-selected="false">大 Key</button>
       <button id="tabHistory" class="seg-btn" type="button" role="tab" aria-controls="historyPanel" aria-selected="false"><span class="ic" data-icon="history"></span><span>历史</span></button>
     </div>
     <span id="tabsHint" class="tabs-hint"></span>
@@ -351,6 +364,23 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
             <div class="form-row">
               <label class="chk"><input type="checkbox" id="fTls"><span>启用 TLS</span></label>
               <label class="chk" id="clearPwRow" hidden><input type="checkbox" id="fClearPw"><span>清除已保存的密码</span></label>
+            </div>
+            <div class="form-row">
+              <label class="chk"><input id="clusterMode" type="checkbox">Redis Cluster</label>
+              <label class="chk"><input id="sshMode" type="checkbox">SSH 隧道</label>
+            </div>
+            <div id="clusterHint" class="size-note" hidden>仅 DB 0。连接时核对各主节点地址，所有主节点须能直连。</div>
+            <div id="sshFields" hidden>
+              <div class="size-note">上方填写跳板机可访问的 Redis 地址。使用已信任的主机和 SSH 密钥。</div>
+              <div class="field-row">
+                <label class="field grow"><span>SSH 主机</span><input id="sshHost" placeholder="bastion.example.com"></label>
+                <label class="field w-port"><span>SSH 端口</span><input type="number" id="sshPort" value="22"></label>
+              </div>
+              <div class="field-row">
+                <label class="field grow"><span>SSH 用户</span><input id="sshUser"></label>
+                <label class="field w-port"><span>本地端口</span><input type="number" id="localPort" value="16379"></label>
+              </div>
+              <label class="field"><span>私钥绝对路径（可选）</span><input id="identity" placeholder="/Users/name/.ssh/id_ed25519"></label>
             </div>
             <div id="formError" class="form-error" hidden></div>
             <div class="form-actions">
@@ -413,6 +443,22 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
       </form>
     </section>
 
+    <section class="panel" id="sizePanel" role="tabpanel" aria-labelledby="tabSize" hidden>
+      <div class="panel-title">大 Key 分析</div>
+      <div class="size-note">按当前 DB 扫描，按估算内存降序展示前 50 个。逐键执行 MEMORY USAGE，会增加 Redis 负载。</div>
+      <label class="field"><span>键模式</span><input id="sizePattern" placeholder="user:*"></label>
+      <div class="field-row">
+        <label class="field grow"><span>最小内存 (KiB)</span><input id="sizeLimit" type="number" min="0" step="any" value="0"></label>
+        <label class="field grow"><span>检查上限</span><input id="sampleLimit" type="number" min="1" max="10000" value="200"></label>
+      </div>
+      <div class="form-row">
+        <button type="button" class="btn primary" id="analyze">开始分析</button>
+        <button type="button" class="btn" id="pauseAnalysis" hidden>暂停</button>
+        <button type="button" class="btn" id="resumeAnalysis" hidden>继续</button>
+      </div>
+      <div id="sizeProgress" class="size-note" aria-live="polite"></div>
+      <div id="sizeRows"></div>
+    </section>
     <section id="historyPanel" class="panel" role="tabpanel" aria-labelledby="tabHistory" hidden>
       <div class="panel-head">
         <div id="historyScope" class="panel-title">查询历史</div>
@@ -534,6 +580,12 @@ const tr = (zh, en) => locale === 'zh-CN' ? zh : en;
 function localizeTemplate() {
   if (locale === 'zh-CN') return;
   const labels = {
+    "大 Key":"Big keys", "大 Key 分析":"Big key analysis", "断开 SSH":"Close SSH", "SSH 隧道":"SSH tunnel",
+    "仅 DB 0。连接时核对各主节点地址，所有主节点须能直连。":"DB 0 only. Verify all primary addresses. Each must be reachable directly.",
+    "上方填写跳板机可访问的 Redis 地址。使用已信任的主机和 SSH 密钥。":"Enter Redis as seen from the jump host above. Use a known SSH host and a key.",
+    "SSH 主机":"SSH host","SSH 端口":"SSH port","SSH 用户":"SSH user","本地端口":"Local port","私钥绝对路径（可选）":"Absolute path to identity file (optional)",
+    "按当前 DB 扫描，按估算内存降序展示前 50 个。逐键执行 MEMORY USAGE，会增加 Redis 负载。":"Top 50 by estimated memory in the current DB. MEMORY USAGE adds load for each key checked.",
+    "键模式":"Key pattern","最小内存 (KiB)":"Minimum (KiB)","检查上限":"Key limit","开始分析":"Start analysis","暂停":"Pause","继续":"Resume",
     "切换连接": "Switch connection",
     "连接": "Connect",
     "刷新": "Refresh",
@@ -606,8 +658,8 @@ function rpc(op, payload) {
     if (!hasHost) { reject(new Error(tr('当前页面没有 OpenIDEA 的页面桥接（window.openidea），无法调用 redis-cli。请在 OpenIDEA 的 Redis 视图中打开本面板。', "Open the Redis panel inside OpenIDEA to use redis-cli."))); return; }
     const reqId = 'r' + (++seq);
     const timer = setTimeout(() => {
-      if (pending.delete(reqId)) reject(new Error(tr('请求超时（30 秒），请确认 redis-cli 可用后重试。', "Request timed out after 30 seconds. Check redis-cli and retry.")));
-    }, 30000);
+      if (pending.delete(reqId)) reject(new Error(tr('请求超时，请确认 redis-cli 可用后重试。', "Request timed out. Check redis-cli and retry.")));
+    }, op === 'connect' ? 120000 : 30000);
     pending.set(reqId, { resolve, reject, timer });
     try {
       window.openidea.postMessage(JSON.stringify(Object.assign({ op, reqId, locale }, payload || {})));
@@ -814,6 +866,7 @@ function renderTopbar() {
   el.connSelect.value = state.mode === 'manage' ? '__manage__' : (state.activeId || '');
   el.connSelect.disabled = state.connecting;
 
+  $('closeTunnel').hidden = !(connected && state.connections.find(c => c.id === state.connectedId)?.ssh);
   el.statusDot.className = 'dot';
   const conn = activeConn();
   if (state.connecting) {
@@ -825,6 +878,7 @@ function renderTopbar() {
     const host = info.host || (conn && conn.host) || '?';
     const port = info.port || (conn && conn.port) || '?';
     let text = tr('已连接 · ', "Connected · ") + host + ':' + port;
+    if (info.primaries) text += ' · ' + info.primaries + tr(' 个主节点',' primaries');
     if (info.version) text += ' · Redis ' + info.version;
     if (info.mode && info.mode !== 'standalone') text += ' · ' + info.mode;
     el.statusText.textContent = text;
@@ -851,7 +905,7 @@ function renderTopbar() {
 function renderTabs() {
   const manage = state.mode === 'manage';
   el.tabsRow.hidden = manage;
-  for (const [name, button] of [['browse', el.tabBrowse], ['console', el.tabConsole], ['history', el.tabHistory]]) {
+  for (const [name, button] of [['browse', el.tabBrowse], ['console', el.tabConsole], ['size', $('tabSize')], ['history', el.tabHistory]]) {
     button.classList.toggle('on', state.tab === name);
     button.setAttribute('aria-selected', String(state.tab === name));
   }
@@ -862,6 +916,9 @@ function renderMain() {
   const connected = isConnected();
   const manage = state.mode === 'manage';
   const showHistory = !manage && state.tab === 'history';
+  const showSize = !manage && connected && state.tab === 'size';
+  $('sizePanel').hidden = !showSize;
+  if (showSize) renderAnalysis();
   const showWelcome = !manage && !connected && !showHistory;
   const showBrowse = !manage && connected && state.tab === 'browse' && !state.detailKey;
   const showDetail = !manage && connected && state.tab === 'browse' && !!state.detailKey;
@@ -1098,7 +1155,8 @@ function toggleGroup(path) {
 
 function renderBrowse() {
   const nums = new Set();
-  for (let i = 0; i <= 15; i++) nums.add(i);
+  el.dbSelect.disabled = !!state.info?.primaries;
+  if (!el.dbSelect.disabled) for (let i = 0; i <= 15; i++) nums.add(i);
   for (const d of state.dbs) nums.add(d.db);
   nums.add(state.db);
   const dbMap = new Map(state.dbs.map(d => [d.db, d]));
@@ -1411,6 +1469,8 @@ function renderConnections() {
     const armed = state.deleteArmId === c.id;
     const badges = [h('span', { class: 'conn-name', text: c.name })];
     if (live) badges.push(h('span', { class: 'mini-badge live', text: tr('当前连接', "Active") }));
+    if (c.cluster) badges.push(h('span', {class:'mini-badge', text:'Cluster'}));
+    if (c.ssh) badges.push(h('span', {class:'mini-badge', text:'SSH'}));
     if (c.tls) badges.push(h('span', { class: 'mini-badge tls', text: 'TLS' }));
     if (c.hasPassword) badges.push(h('span', { class: 'mini-badge pw', text: tr('已存密码', "Password saved") }));
     return h('div', { class: 'conn-card' + (live ? ' live' : '') },
@@ -1447,6 +1507,7 @@ function showFormError(msg) {
 
 function setFormBusy(busy) {
   el.connForm.querySelectorAll('input, button').forEach(node => { node.disabled = busy; });
+  if (!busy) syncModes();
   el.btnSaveConnect.textContent = busy ? tr('保存中…', "Saving…") : tr('保存并连接', "Save & connect");
 }
 
@@ -1457,13 +1518,22 @@ function populateForm() {
   el.fHost.value = editing ? editing.host : '';
   el.fPort.value = editing ? String(editing.port) : '6379';
   el.fDb.value = editing ? String(editing.db) : '0';
+  $('clusterMode').checked = !!editing?.cluster;
+  $('sshMode').checked = !!editing?.ssh;
+  const ssh = editing?.ssh || {};
+  $('sshHost').value = ssh.host || '';
+  $('sshUser').value = ssh.user || '';
+  $('sshPort').value = ssh.port || 22;
+  $('localPort').value = ssh.localPort || 16379;
+  $('identity').value = ssh.identity || '';
   el.fTls.checked = editing ? !!editing.tls : false;
   el.fPassword.value = '';
-  el.fPassword.placeholder = editing && editing.hasPassword ? tr('仅原主机、端口和 TLS 不变时可留空沿用', "Leave blank only if host, port and TLS are unchanged") : tr('无密码可留空', "Optional");
+  el.fPassword.placeholder = editing && editing.hasPassword ? tr('仅连接目标和方式不变时可留空沿用', "Leave blank only for the same endpoint and mode") : tr('无密码可留空', "Optional");
   el.clearPwRow.hidden = !(editing && editing.hasPassword);
   el.fClearPw.checked = false;
   clearFormError();
   el.connForm.querySelectorAll('input, button').forEach(node => { node.disabled = false; });
+  syncModes();
   el.btnFormCancel.hidden = state.connections.length === 0;
   el.btnSaveConnect.textContent = tr('保存并连接', "Save & connect");
   el.btnSaveOnly.hidden = false;
@@ -1472,6 +1542,7 @@ function populateForm() {
 }
 
 function openManage() {
+  stopAnalysis();
   state.mode = 'manage';
   state.deleteArmId = null;
   clearFormError();
@@ -1543,6 +1614,7 @@ async function deleteConnection(c) {
       state.activeId = res.active || (state.connections[0] ? state.connections[0].id : null);
     }
     if (state.connectedId === c.id) {
+      stopAnalysis(true);
       state.connectedId = null;
       state.info = null;
       state.connecting = false;
@@ -1593,12 +1665,13 @@ async function saveConnection(intent) {
   if (!host) { showFormError(tr('请填写主机地址。', "Enter a host.")); el.fHost.focus(); return; }
   if (!Number.isInteger(port) || port < 1 || port > 65535) { showFormError(tr('端口需为 1–65535 之间的整数。', "Enter a port from 1 to 65535.")); el.fPort.focus(); return; }
   if (!Number.isInteger(db) || db < 0 || db > 4095) { showFormError(tr('DB 序号需为 0–4095 之间的整数。', "Enter a database number from 0 to 4095.")); el.fDb.focus(); return; }
-  const payload = { name: el.fName.value.trim(), host, port, db, tls: el.fTls.checked, password: el.fPassword.value };
+  const payload = { cluster:$('clusterMode').checked, ssh:sshSettings(), name: el.fName.value.trim(), host, port, db, tls: el.fTls.checked, password: el.fPassword.value };
   if (state.editing) {
     const old = state.editing;
-    if (old.hasPassword && (host !== old.host || port !== old.port || payload.tls !== old.tls)
+    if (old.hasPassword && (host !== old.host || port !== old.port || payload.tls !== old.tls || payload.cluster !== !!old.cluster ||
+        (!!payload.ssh !== !!old.ssh) || (payload.ssh && Object.keys(payload.ssh).some(k => payload.ssh[k] !== old.ssh?.[k])))
         && !payload.password && !el.fClearPw.checked) {
-      showFormError(tr('主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。', "Host, port or TLS changed. Re-enter the password or clear the saved password."));
+      showFormError(tr('连接目标或方式已更改，请重新输入密码或勾选清除已保存的密码。', "Connection target or mode changed. Re-enter the password or clear the saved password."));
       el.fPassword.focus();
       return;
     }
@@ -1609,8 +1682,14 @@ async function saveConnection(intent) {
   try {
     const res = await rpc('save_connection', { connection: payload });
     const savedId = res.savedId;
+    if (state.connectedId === savedId && intent !== 'connect') {
+      state.connectedId = null;
+      state.scanToken++;
+      stopAnalysis(true);
+      await rpc('disconnect', {connId:savedId});
+    }
     state.connections = res.connections || [];
-    state.activeId = savedId || state.activeId;
+    state.activeId = state.connectedId || savedId || state.activeId;
     state.formOpen = false;
     state.editing = null;
     clearFormError();
@@ -1635,6 +1714,7 @@ async function saveConnection(intent) {
 async function connectTo(connId, dbOverride) {
   const conn = state.connections.find(c => c.id === connId);
   if (!conn) { openManage(); return; }
+  stopAnalysis(true);
   const token = ++connectToken;
   clearTimeout(patternTimer);
   state.activeId = connId;
@@ -1712,7 +1792,7 @@ async function bootstrap() {
     state.mode = 'main';
     state.connectError = null;
     render();
-    if (state.activeId) await connectTo(state.activeId);
+    if (state.activeId && !activeConn()?.ssh && !activeConn()?.cluster) await connectTo(state.activeId);
   } catch (e) {
     state.connectError = e && e.message ? e.message : String(e);
     render();
@@ -1872,6 +1952,7 @@ async function scanAll() {
 
 async function switchDb(n) {
   if (n === state.db || !state.connectedId) return;
+  stopAnalysis(true);
   state.db = n;
   state.collapsed = new Set();
   syncConsoleHistory();
@@ -2042,6 +2123,9 @@ async function consoleSubmit() {
 
 function setTab(tab) {
   if (state.tab === tab) return;
+  if (tab === 'size') clearTimeout(patternTimer);
+  if (tab !== 'size') stopAnalysis();
+  else if (state.scanning) { state.scanCancelled = true; state.scanning = false; state.scanToken++; }
   state.tab = tab;
   render();
   if (tab === 'console' && isConnected()) {
@@ -2049,7 +2133,123 @@ function setTab(tab) {
   }
 }
 
+function syncModes() {
+  const cluster = $('clusterMode').checked;
+  const tunnel = $('sshMode').checked;
+  $('clusterMode').disabled = tunnel;
+  $('sshMode').disabled = cluster;
+  $('sshFields').hidden = !tunnel;
+  $('clusterHint').hidden = !cluster;
+  el.fDb.disabled = cluster;
+  if (cluster) el.fDb.value = '0';
+}
+
+function sshSettings() {
+  if (!$('sshMode').checked) return null;
+  return {
+    host: $('sshHost').value.trim(), user: $('sshUser').value.trim(),
+    port: Number($('sshPort').value), localPort: Number($('localPort').value),
+    identity: $('identity').value.trim()
+  };
+}
+
+let analysis = null;
+function stopAnalysis(reset = false) {
+  if (analysis) analysis.running = false;
+  if (reset) analysis = null;
+  renderAnalysis();
+}
+function renderAnalysis() {
+  const a = analysis;
+  const running = !!a?.running;
+  $('analyze').disabled = running || !isConnected();
+  $('pauseAnalysis').hidden = !running;
+  $('resumeAnalysis').hidden = !a || running || a.done;
+  for (const id of ['sizeLimit', 'sampleLimit', 'sizePattern']) $(id).disabled = running;
+  $('sizeProgress').textContent = !a ? tr('尚未扫描', 'Ready') :
+    [a.error || (running ? tr('分析中', 'Running') : a.done ? (a.capped ? tr('达到上限', 'Limit reached') : tr('已完成', 'Complete')) : tr('已暂停', 'Paused')),
+     tr('扫描页数 ', 'Pages ') + a.pages, tr('已检查 ', 'Checked ') + a.seen.size, tr('匹配 ', 'Matches ') + a.matches,
+     tr('已失效 ', 'Expired ') + a.missing].join(' · ');
+  $('sizeRows').replaceChildren(...(a?.rows || []).map(({key,bytes},i) =>
+    h('button',{type:'button',class:'size-result',title:key,onClick:()=>{
+      if (!key) { toast(tr('空键名不支持详情','Empty keys cannot be opened')); return; }
+      stopAnalysis();
+      openDetail(key);
+    }}, h('span',{text:String(i+1)}),h('span',{class:'size-key',text:key}),
+    h('strong',{text:fmtBytes(bytes)}))));
+}
+
+async function analyze(resume) {
+  if (!isConnected() || analysis?.running) return;
+  if (state.scanning) { toast(tr('请先暂停键浏览扫描', 'Pause the key scan first')); return; }
+  if (!resume) {
+    const limit = Number($('sampleLimit').value);
+    const min = Number($('sizeLimit').value);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10000 || !Number.isFinite(min) || min < 0) {
+      toast(tr('请检查阈值和检查上限（1–10000）', 'Check threshold and limit (1–10000)')); return;
+    }
+    analysis = {connId:state.connectedId,db:state.db,pattern:$('sizePattern').value.trim(),limit,min,
+      seen:new Set(),pages:0,rows:[],matches:0,missing:0,queue:[],cursor:'0',started:false};
+  }
+  const a = analysis;
+  if (!a || a.done) return;
+  const token = a.token = Symbol();
+  const live = () => analysis === a && a.running && token === a.token && state.connectedId === a.connId && state.db === a.db;
+  a.running = true;
+  a.error = '';
+  renderAnalysis();
+  const scope = {connId:a.connId,db:a.db};
+  try {
+    while (live()) {
+      if (!a.queue.length) {
+        if (a.started && a.cursor === '0') { a.done = true; break; }
+        const page = await rpc('scan', {...scope, pattern:a.pattern, cursor:a.cursor, count:64});
+        if (!live()) return;
+        a.queue = page.keys;
+        a.pages++;
+        renderAnalysis();
+        a.cursor = page.cursor;
+        a.started = true;
+        await new Promise(resolve => setTimeout(resolve, 80));
+        continue;
+      }
+      const key = a.queue[0];
+      if (key.includes('\0') || a.seen.has(key)) { a.queue.shift(); continue; }
+      const {bytes} = await rpc('measure', {...scope, key});
+      if (!live()) return;
+      a.queue.shift();
+      a.seen.add(key);
+      if (bytes === null) a.missing++;
+      else if (bytes >= a.min * 1024) {
+        a.matches++;
+        a.rows.push({key,bytes});
+        a.rows.sort((x,y) => y.bytes - x.bytes);
+        if (a.rows.length > 50) a.rows.pop();
+      }
+      if (a.seen.size >= a.limit) { a.done = true; a.capped = a.queue.length > 0 || a.cursor !== '0'; break; }
+      if (a.seen.size % 5 === 0 || a.seen.size === 1) renderAnalysis();
+      await new Promise(resolve => setTimeout(resolve, 80));
+    }
+  } catch (error) { if (live()) a.error = error.message; }
+  finally { if (analysis === a && token === a.token) stopAnalysis(); }
+}
+
 function bindEvents() {
+  $('sshMode').onchange = $('clusterMode').onchange = syncModes;
+  $('tabSize').onclick = () => setTab('size');
+  $('analyze').onclick = () => analyze(false);
+  $('pauseAnalysis').onclick = () => stopAnalysis();
+  $('resumeAnalysis').onclick = () => analyze(true);
+  for (const id of ['sizeLimit','sampleLimit','sizePattern']) $(id).oninput = () => stopAnalysis(true);
+  $('closeTunnel').onclick = async () => {
+    const connId = state.connectedId;
+    stopAnalysis(true);
+    state.scanToken++;
+    try {
+      await rpc('disconnect', {connId});
+      if (state.connectedId === connId) { state.connectedId = null; render(); }
+    } catch (e) { toast(e.message); }
+  };
   $('btnStar').addEventListener('click', () => rpc('open_repository').catch(() => toast(tr('无法打开 GitHub，请检查浏览器设置', "Cannot open GitHub. Check your browser settings."))));
   $('btnFeedback').addEventListener('click', () => rpc('open_feedback').catch(() => toast(tr('无法打开反馈页面，请检查浏览器设置', "Cannot open the feedback page. Check your browser settings."))));
   el.connSelect.addEventListener('change', () => {
@@ -2071,7 +2271,7 @@ function bindEvents() {
     connectTo(state.activeId, keepDb);
   });
 
-  el.btnRefresh.addEventListener('click', () => { refreshAll(); });
+  el.btnRefresh.addEventListener('click', () => { if (state.tab === 'size') { stopAnalysis(true); return; } refreshAll(); });
 
   el.btnSettings.addEventListener('click', () => {
     if (state.mode === 'manage') backFromManage();

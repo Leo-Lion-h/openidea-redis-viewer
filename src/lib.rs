@@ -1,3 +1,5 @@
+mod network;
+use network::{Profile, Session, Ssh};
 use openidea_plugin::host::{self, Command};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{Error, Invocation, LogLevel, Plugin, ProcessOutput, register_plugin};
@@ -103,7 +105,7 @@ const READ_COMMANDS: &[&str] = &[
     "TOUCH",
 ];
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Connection {
     id: String,
@@ -152,6 +154,7 @@ fn append_history(entry: HistoryEntry) -> Result<Vec<HistoryEntry>, String> {
 
 #[derive(Default)]
 struct RedisViewer {
+    session: Option<Session>,
     active: Option<String>,
 }
 
@@ -184,19 +187,19 @@ fn host_error(e: Error) -> String {
     }
 }
 
-fn load_connections() -> Result<Vec<Connection>, Error> {
+fn load_connections() -> Result<Vec<Profile>, Error> {
     match host::storage::get(CONNECTIONS_KEY)? {
-        Some(raw) if !raw.trim().is_empty() => Ok(serde_json::from_str(&raw).unwrap_or_default()),
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(&raw).map_err(|e| Error::Failed(e.to_string())),
         _ => Ok(Vec::new()),
     }
 }
 
-fn persist_connections(list: &[Connection]) -> Result<(), Error> {
+fn persist_connections(list: &[Profile]) -> Result<(), Error> {
     let raw = serde_json::to_string(list).map_err(|e| Error::Failed(e.to_string()))?;
     host::storage::set(CONNECTIONS_KEY, &raw)
 }
 
-fn public_conn(c: &Connection) -> Value {
+fn public_conn(c: &Profile) -> Value {
     json!({
         "id": c.id,
         "name": c.name,
@@ -205,10 +208,11 @@ fn public_conn(c: &Connection) -> Value {
         "db": c.db,
         "tls": c.tls,
         "hasPassword": !c.password.is_empty(),
+        "ssh": c.ssh, "cluster": c.cluster,
     })
 }
 
-fn next_conn_id(list: &[Connection]) -> String {
+fn next_conn_id(list: &[Profile]) -> String {
     let mut n = now_millis();
     loop {
         let id = format!("c{n}");
@@ -264,6 +268,9 @@ fn parse_error_value(rest: &str) -> String {
 }
 
 fn server_error_message(conn: &Connection, msg: &str) -> String {
+    if msg.starts_with("MOVED ") || msg.starts_with("ASK ") {
+        return localized("请使用 Cluster 模式重新连接以刷新槽位。","Reconnect in Cluster mode to refresh the slot map.").into();
+    }
     let _ = conn;
     if msg.contains("NOAUTH") || msg.contains("WRONGPASS") || msg.contains("invalid password") {
         localized_format!("认证失败：Redis 需要密码或密码不正确（{msg}）。请检查连接配置中的密码。", "Redis authentication failed ({msg}). Check the password.")
@@ -327,7 +334,7 @@ fn interpret_output(conn: &Connection, out: ProcessOutput) -> Result<String, Str
     Ok(stdout.to_string())
 }
 
-fn build_command(conn: &Connection, db: u32, args: &[&str], explicit_password: Option<&str>) -> Command {
+fn build_command(conn: &Connection, db: u32, args: &[&str]) -> Command {
     let mut cmd = Command::new("redis-cli");
     cmd = cmd.arg("--json");
     if conn.tls {
@@ -342,33 +349,25 @@ fn build_command(conn: &Connection, db: u32, args: &[&str], explicit_password: O
         .arg(&db.to_string())
         .arg("-t")
         .arg("8");
-    if let Some(pass) = explicit_password {
-        cmd = cmd.arg("--no-auth-warning").arg("-a").arg(pass);
-    }
     for a in args {
         cmd = cmd.arg(a);
     }
-    if explicit_password.is_none() && !conn.password.is_empty() {
+    if !conn.password.is_empty() {
         cmd = cmd.env("REDISCLI_AUTH", &conn.password);
     }
     cmd
 }
 
 fn run_cli(conn: &Connection, db: u32, args: &[&str]) -> Result<String, String> {
-    let cmd = build_command(conn, db, args, None);
-    let out = match host::run_command(&cmd, None, None) {
-        Ok(out) => out,
-        Err(e) => {
-            let msg = e.to_string();
-            if !conn.password.is_empty() && msg.contains("REDISCLI_AUTH") {
-                let retry = build_command(conn, db, args, Some(&conn.password));
-                host::run_command(&retry, None, None).map_err(host_error)?
-            } else {
-                return Err(host_error(e));
-            }
-        }
-    };
-    interpret_output(conn, out)
+    let cmd = build_command(conn, db, args);
+    let verb = args.first().filter(|v| v.len() < 24 && v.bytes().all(|c| c.is_ascii_alphabetic() || c == b'_')).copied().unwrap_or("query");
+    let start = now_millis();
+    host::log(LogLevel::Debug, &format!("redis-cli begin id={} db={db} verb={verb} argc={}", conn.id, args.len()));
+    let result = host::run_command(&cmd, None, None).map_err(host_error)
+        .and_then(|out| interpret_output(conn, out));
+    host::log(LogLevel::Debug, &format!("redis-cli end id={} db={db} verb={verb} ok={} bytes={} ms={}",
+        conn.id, result.is_ok(), result.as_ref().map_or(0, String::len), now_millis().saturating_sub(start)));
+    result
 }
 
 fn call_json(conn: &Connection, db: u32, args: &[&str]) -> Result<Value, String> {
@@ -634,6 +633,29 @@ impl RedisViewer {
     }
 
     fn get_conn(&self, req: &Value) -> Result<Connection, String> {
+        let profile = self.profile(req)?;
+        if !profile.cluster && profile.ssh.is_none() { return Ok(profile.base); }
+        let session = self.session.as_ref().filter(|x| x.profile == profile)
+            .ok_or_else(|| localized("请重新连接。", "Reconnect first.").to_string())?;
+        let mut conn = session.endpoint()?;
+        if profile.cluster {
+            if parse_db_field(req.get("db"), 0)? != 0 { return Err("Redis Cluster: DB 0 only".into()); }
+            let map = session.topology.as_ref().ok_or("Reconnect to Redis Cluster")?;
+            if let Some(key) = req["key"].as_str() { map.route(&mut conn, key)?; }
+            if let Some(input) = req["input"].as_str() {
+                let args = split_command(input)?;
+                let index = match args.first().map(|a| a.to_ascii_uppercase()).as_deref() {
+                    Some("MEMORY" | "OBJECT" | "XINFO") => 2,
+                    Some("PING" | "INFO" | "TIME" | "ECHO" | "SCAN" | "DBSIZE" | "KEYS" | "LASTSAVE" | "RANDOMKEY") => return Ok(conn),
+                    _ => 1,
+                };
+                if let Some(key) = args.get(index) { map.route(&mut conn, key)?; }
+            }
+        }
+        Ok(conn)
+    }
+
+    fn profile(&self, req: &Value) -> Result<Profile, String> {
         let id = req.get("connId").and_then(|v| v.as_str()).unwrap_or("");
         let list = load_connections().map_err(host_error)?;
         list.into_iter().find(|c| c.id == id).ok_or_else(|| localized("连接不存在，请重新选择或新建连接。", "Select or add a connection.").to_string())
@@ -654,6 +676,13 @@ impl RedisViewer {
         let port = parse_u16_field(src.get("port"), 6379)?;
         let db = parse_db_field(src.get("db"), 0)?;
         let tls = src.get("tls").and_then(|v| v.as_bool()).unwrap_or(false);
+        let cluster = src["cluster"].as_bool().unwrap_or(false);
+        let ssh: Option<Ssh> = serde_json::from_value(src["ssh"].clone()).map_err(|_| localized("SSH 配置不正确。", "Invalid SSH settings."))?;
+        if let Some(config) = &ssh {
+            config.validate(&host)?;
+            if cluster { return Err(localized("集群需直接访问各主节点，不能共用单端口隧道。", "Cluster requires direct access to all primaries.").into()); }
+        }
+        if cluster && db != 0 { return Err("Redis Cluster: DB 0 only".into()); }
         let clear_password = src.get("clearPassword").and_then(|v| v.as_bool()).unwrap_or(false);
         let password = src.get("password").and_then(|v| v.as_str()).unwrap_or("");
         let name = src.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -663,11 +692,13 @@ impl RedisViewer {
         let mut list = load_connections().map_err(host_error)?;
         let saved_id;
         if let Some(existing) = id.and_then(|id| list.iter_mut().find(|c| c.id == id)) {
-            let endpoint_changed = existing.host != host || existing.port != port || existing.tls != tls;
+            let endpoint_changed = existing.host != host || existing.port != port || existing.tls != tls || existing.cluster != cluster || existing.ssh != ssh;
             if endpoint_changed && !existing.password.is_empty() && password.is_empty() && !clear_password {
-                return Err(localized("主机、端口或 TLS 已更改，请重新输入密码或勾选清除已保存的密码。", "Host, port or TLS changed. Re-enter the password or clear the saved password.").into());
+                return Err(localized("连接目标或连接方式已更改，请重新输入密码或勾选清除已保存的密码。", "Connection target or mode changed. Re-enter the password or clear the saved password.").into());
             }
             saved_id = existing.id.clone();
+            existing.ssh = ssh;
+            existing.cluster = cluster;
             existing.name = name;
             existing.host = host;
             existing.port = port;
@@ -682,17 +713,18 @@ impl RedisViewer {
             };
         } else {
             saved_id = next_conn_id(&list);
-            list.push(Connection {
-                id: saved_id.clone(),
-                name,
-                host,
-                port,
-                db,
-                tls,
-                password: if clear_password { String::new() } else { password.to_string() },
+            list.push(Profile {
+                cluster,
+                ssh,
+                base: Connection {
+                    id: saved_id.clone(),
+                    name, host, port, db, tls,
+                    password: if clear_password { String::new() } else { password.to_string() },
+                },
             });
         }
         persist_connections(&list).map_err(host_error)?;
+        if self.session.as_ref().is_some_and(|x| !list.contains(&x.profile)) { self.session = None; }
         let mut reply = self.state_reply()?;
         if let Some(obj) = reply.as_object_mut() {
             obj.insert("savedId".into(), Value::String(saved_id));
@@ -705,6 +737,7 @@ impl RedisViewer {
         let mut list = load_connections().map_err(host_error)?;
         list.retain(|c| c.id != id);
         persist_connections(&list).map_err(host_error)?;
+        if self.session.as_ref().is_some_and(|x| !list.contains(&x.profile)) { self.session = None; }
         if self.active.as_deref() == Some(id) || host::storage::get(ACTIVE_KEY).map_err(host_error)?.as_deref() == Some(id) {
             self.active = list.first().map(|c| c.id.clone());
             let next = self.active.clone().unwrap_or_default();
@@ -725,13 +758,22 @@ impl RedisViewer {
     }
 
     fn connect(&mut self, req: &Value) -> Result<Value, String> {
-        let conn = self.get_conn(req)?;
-        let db = parse_db_field(req.get("db"), conn.db)?;
+        let profile = self.profile(req)?;
+        let db = parse_db_field(req.get("db"), profile.db)?;
+        if profile.cluster && db != 0 { return Err("Redis Cluster: DB 0 only".into()); }
+        self.session = None;
+        let mut session = Session::start(profile)?;
+        let conn = session.endpoint()?;
         let pong = parse_cli_json(&run_cli(&conn, db, &["PING"])?);
         if pong.as_str() != Some("PONG") {
             return Err(localized_format!("PING 返回了意外结果：{}", "Unexpected PING response: {}", value_to_string(&pong)));
         }
         let info = run_cli(&conn, db, &["INFO", "server"]).unwrap_or_default();
+        if session.profile.cluster { session.discover()?; }
+        let primaries = session.topology.as_ref().map(|m| m.count());
+        let host = session.profile.host.clone();
+        let port = session.profile.port;
+        if session.profile.cluster || session.profile.ssh.is_some() { self.session = Some(session); }
         self.active = Some(conn.id.clone());
         let _ = host::storage::set(ACTIVE_KEY, &conn.id);
         Ok(json!({
@@ -739,8 +781,7 @@ impl RedisViewer {
                 "pong": "PONG",
                 "version": parse_info_field(&info, "redis_version"),
                 "mode": parse_info_field(&info, "redis_mode"),
-                "host": conn.host,
-                "port": conn.port,
+                "host": host, "port": port, "primaries": primaries,
                 "db": db,
             }
         }))
@@ -749,19 +790,30 @@ impl RedisViewer {
     fn keyspace(&self, req: &Value) -> Result<Value, String> {
         let conn = self.get_conn(req)?;
         let db = parse_db_field(req.get("db"), conn.db)?;
+        if self.profile(req)?.cluster { return Ok(json!({"dbs":[]})); }
         let raw = run_cli(&conn, db, &["INFO", "keyspace"])?;
         Ok(json!({ "dbs": parse_keyspace(&raw) }))
     }
 
     fn scan(&self, req: &Value) -> Result<Value, String> {
-        let conn = self.get_conn(req)?;
+        let mut conn = self.get_conn(req)?;
         let db = parse_db_field(req.get("db"), conn.db)?;
         let pattern = normalize_pattern(req.get("pattern").and_then(|v| v.as_str()).unwrap_or(""));
-        let cursor = sanitize_cursor(req.get("cursor").and_then(|v| v.as_str()).unwrap_or("0"));
+        let raw_cursor = req["cursor"].as_str().unwrap_or("0");
+        let topology = self.session.as_ref().filter(|s| s.profile.id == conn.id).and_then(|s| s.topology.as_ref());
+        let (index,cursor) = match topology {
+            Some(map) => map.scan(&mut conn,raw_cursor)?,
+            None => (0, sanitize_cursor(raw_cursor)),
+        };
         let count = req.get("count").and_then(|v| v.as_u64()).unwrap_or(300).clamp(10, 1000);
         let count_s = count.to_string();
         let raw = run_cli(&conn, db, &["SCAN", &cursor, "MATCH", &pattern, "COUNT", &count_s])?;
-        let (next, items) = scan_cursor_items(&parse_cli_json(&raw));
+        let reply = parse_cli_json(&raw);
+        if !reply[1].is_array() || value_to_string(&reply[0]).parse::<u64>().is_err() {
+            return Err(localized("SCAN 响应无效，请重新连接。","Invalid SCAN response. Reconnect.").into());
+        }
+        let (next, items) = scan_cursor_items(&reply);
+        let next = topology.map_or(next.clone(), |map| map.advance(index, &next));
         let keys: Vec<Value> = items.iter().map(|x| Value::String(value_to_string(x))).collect();
         Ok(json!({ "keys": keys, "cursor": next, "done": next == "0", "pattern": pattern }))
     }
@@ -849,6 +901,19 @@ impl RedisViewer {
             "connect" => self.connect(req),
             "keyspace" => self.keyspace(req),
             "scan" => self.scan(req),
+            "disconnect" => {
+                if self.session.as_ref().is_some_and(|s| req["connId"].as_str() == Some(&s.profile.id)) { self.session = None; }
+                Ok(json!({}))
+            }
+            "measure" => {
+                let conn = self.get_conn(req)?;
+                let db = parse_db_field(req.get("db"), conn.db)?;
+                let key = req["key"].as_str().ok_or("Missing key")?;
+                if key.contains('\0') { return Err("Binary key unsupported".into()); }
+                let bytes = call_json(&conn, db, &["MEMORY", "USAGE", key, "SAMPLES", "5"])?;
+                if !bytes.is_null() && !bytes.is_u64() { return Err("Invalid MEMORY USAGE result".into()); }
+                Ok(json!({"bytes": bytes}))
+            }
             "exists" => self.exists(req),
             "key" => self.key(req),
             "command" => self.command(req),
@@ -865,7 +930,14 @@ impl RedisViewer {
         let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
         // Each panel supplies its own locale. Restore the previous value before returning.
         let previous = ENGLISH.with(|flag| flag.replace(req["locale"] == "en"));
+        let label = match op {
+            "connect" | "disconnect" | "measure" | "scan" | "key" | "command" | "exists" | "keyspace" => op,
+            _ => "panel",
+        };
+        let seq = req_id.as_str().filter(|s| s.len() < 24 && s.starts_with("r") && s[1..].bytes().all(|b| b.is_ascii_digit())).unwrap_or("-");
+        host::log(LogLevel::Debug, &format!("Redis Viewer begin seq={seq} op={label}"));
         let result = self.handle_op(op, &req);
+        host::log(LogLevel::Debug, &format!("Redis Viewer end seq={seq} op={label} ok={}", result.is_ok()));
         ENGLISH.with(|flag| flag.set(previous));
         let data = match result {
             Ok(data) => data,
